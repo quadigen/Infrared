@@ -1,0 +1,4 @@
+github.com/Leoj030/go-luau v0.1.0-dev.12 h1:buJxuyzx6N33ocNUJowgnRMQrn0bZzW1MLtE6oZ64HQ=
+github.com/Leoj030/go-luau v0.1.0-dev.12/go.mod h1:q40/OQl/AgVqOEXoChVGCaXBxx1egOJuk5wbPPNqf5s=
+github.com/go-webgpu/goffi v0.6.10 h1:jzrLGwI8OiDm4T58xQX3qGZO0lzv0hUbn0WcOoVMd9s=
+github.com/go-webgpu/goffi v0.6.10/go.mod h1:0HKm3HU9xNd08zOXeL6QMq0K1/AP46J5NFob6Kh0MdM=
