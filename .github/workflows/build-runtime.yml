@@ -1,0 +1,147 @@
+name: Build Infrared runtime
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Build ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86_64
+            runner: ubuntu-latest
+            platform: linux-amd64
+            goos: linux
+            goarch: amd64
+            build_tags: goffi_cgo_dl
+          - label: Windows x86_64
+            runner: windows-latest
+            platform: windows-amd64
+            goos: windows
+            goarch: amd64
+            build_tags: ""
+          - label: macOS
+            runner: macos-latest
+            platform: macos-native
+            goos: darwin
+            goarch: native
+            build_tags: ""
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential clang binutils
+
+      - name: Install Windows C/C++ toolchain
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang
+
+      - name: Build runtime and stage native libraries (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          BUILD_TAGS: ${{ matrix.build_tags }}
+          CGO_ENABLED: "1"
+        run: bash .github/scripts/build-runtime.sh
+
+      - name: Build runtime and stage native libraries (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          BUILD_TAGS: ${{ matrix.build_tags }}
+          CGO_ENABLED: "1"
+        run: bash .github/scripts/build-runtime.sh
+
+      - name: Upload desktop runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: infrared-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Build Android arm64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        run: sdkmanager "ndk;27.2.12479018"
+
+      - name: Build Android runtime
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/27.2.12479018"
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
+          export ANDROID_NDK_CC="$toolchain/aarch64-linux-android24-clang"
+          # vulkan-go adds -mfpu=vfp for all Android targets; that flag is ARM32-only.
+          cc_wrapper="$RUNNER_TEMP/android-arm64-cc"
+          cat > "$cc_wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          args=()
+          for arg in "$@"; do
+            if [ "$arg" != "-mfpu=vfp" ]; then
+              args+=("$arg")
+            fi
+          done
+          exec "$ANDROID_NDK_CC" "${args[@]}"
+          EOF
+          chmod +x "$cc_wrapper"
+          export CC="$cc_wrapper"
+          export CXX="$toolchain/aarch64-linux-android24-clang++"
+
+          mkdir -p dist
+          go build -trimpath -o dist/infrared .
+
+      - name: Upload Android runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: infrared-android-arm64
+          path: dist/infrared
+          if-no-files-found: error
+          retention-days: 14

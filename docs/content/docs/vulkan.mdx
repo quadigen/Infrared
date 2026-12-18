@@ -1,0 +1,26 @@
+---
+title: Vulkan
+description: Luau API for initializing the system Vulkan loader.
+---
+
+The @infrared/vulkan library currently exposes two functions.
+
+## Initialize Vulkan
+
+~~~lua
+local vulkan = require("@infrared/vulkan")
+
+local ok, err = pcall(vulkan.init)
+if not ok then
+    error("Vulkan initialization failed: " .. tostring(err))
+end
+
+assert(vulkan.isInitialized())
+~~~
+
+| Function | Description |
+| --- | --- |
+| init() | Loads the system Vulkan loader and initializes the Vulkan bindings. Initialization is performed once per process. |
+| isInitialized() | Returns true after initialization succeeds. |
+
+A working Vulkan loader and compatible graphics driver must be installed on the system. This library currently provides loader initialization only.

@@ -1,0 +1,126 @@
+---
+title: SDL3
+description: Luau API for windows, rendering, events, keyboard, and mouse input.
+---
+
+The @infrared/sdl library gives Luau scripts access to SDL3 windows, renderers, and input events.
+
+## Create a window
+
+~~~lua
+local sdl = require("@infrared/sdl")
+
+sdl.initVideo()
+
+local window = sdl.createWindow(
+    "Infrared",
+    960,
+    540,
+    sdl.windowFlags.RESIZABLE
+)
+
+local windowID = window:id()
+local renderer = window:createRenderer()
+local running = true
+
+while running do
+    for _, event in sdl.pollEvents() do
+        if event.name == "quit"
+            or (event.type == sdl.events.WINDOW_CLOSE_REQUESTED
+                and event.windowID == windowID) then
+            running = false
+        end
+    end
+
+    renderer:setDrawColor(22, 24, 30, 255)
+    renderer:clear()
+
+    renderer:setDrawColor(230, 70, 80, 255)
+    renderer:fillRect(40, 40, 220, 120)
+
+    renderer:present()
+    sdl.delay(16)
+end
+
+renderer:destroy()
+window:destroy()
+sdl.quit()
+~~~
+
+Window and renderer methods use colon syntax.
+
+## SDL functions
+
+| Function | Description |
+| --- | --- |
+| init() | Initializes SDL video. |
+| initVideo() | Initializes video. |
+| initAudio() | Initializes audio. |
+| quit() | Shuts SDL down. |
+| createWindow(title, width, height, flags?) | Creates a window. |
+| pollEvent() | Returns one event, or nil when the queue is empty. |
+| pollEvents() | Returns all currently pending events. |
+| delay(milliseconds) | Pauses for the requested number of milliseconds. |
+| ticksNS() | Returns SDL's nanosecond tick counter. |
+| wasInit(flags) | Returns the initialized SDL subsystem flags. |
+| getKeyboardState() | Returns the current keyboard state. |
+| getMouseState() | Returns the current mouse state. |
+
+Event constants are available under sdl.events. Window creation flags are under sdl.windowFlags:
+
+~~~lua
+sdl.windowFlags.FULLSCREEN
+sdl.windowFlags.HIDDEN
+sdl.windowFlags.BORDERLESS
+sdl.windowFlags.RESIZABLE
+~~~
+
+## Window methods
+
+A window provides:
+
+- id(), title(), getSize(), and getPosition()
+- setTitle(title), setSize(width, height), and setPosition(x, y)
+- show(), hide(), and setResizable(enabled)
+- setMinimumSize(width, height) and setMaximumSize(width, height)
+- setFullscreen(enabled), maximize(), minimize(), and restore()
+- setOpacity(value), startTextInput(), and stopTextInput()
+- flags(), createRenderer(name?), destroy(), and isDestroyed()
+
+## Renderer methods
+
+A renderer provides:
+
+- setDrawColor(red, green, blue, alpha)
+- clear(), fillRect(x, y, width, height), drawRect(x, y, width, height), and drawLine(x1, y1, x2, y2)
+- debugText(x, y, text), setVSync(value), and getOutputSize()
+- present(), drawSkia(canvas), destroy(), and isDestroyed()
+
+Colors use 8-bit red, green, blue, and alpha values.
+
+## Events
+
+Each event is a Luau table with a name and type. The name is one of:
+
+| Event name | Extra fields |
+| --- | --- |
+| quit | timestamp |
+| window | windowID, data1, data2 |
+| keyboard | windowID, key, scancode, modifiers, down, repeat |
+| textInput | windowID, text |
+| mouseMotion | windowID, x, y, xrel, yrel, state |
+| mouseButton | windowID, button, down, clicks, x, y |
+| mouseWheel | windowID, x, y, mouseX, mouseY |
+
+Keyboard state is returned as a boolean array. SDL scancodes are zero-based, while Luau arrays are one-based, so add one when indexing:
+
+~~~lua
+local keyboard = sdl.getKeyboardState()
+local wIsDown = keyboard[26 + 1]
+~~~
+
+Keep the window and event loop on the main thread. SDL video and event functions should not be called from background workers.
+
+## Platform support
+
+SDL initialization is available on desktop targets. The current Android runtime build returns an unsupported-platform error for SDL calls.

@@ -1,0 +1,246 @@
+---
+title: Transpiler rules
+description: The Luau syntax extensions for FFI imports and typed struct declarations.
+---
+
+Infrared accepts a small set of extra declarations in Luau source. They are rewritten before the script is compiled, so you can keep using normal Luau everywhere else.
+
+There are two extensions:
+
+- FFI imports, which load a native library into a Luau variable.
+- Struct declarations, which create a Luau constructor and can also describe C structs to the FFI.
+
+## FFI import
+
+Use this form to load a native library:
+
+~~~lua
+ffi import libc from "libc.so.6" {
+    headers = {"string.h", "stdlib.h"},
+}
+
+print(libc.strlen("Hello"))
+~~~
+
+The declaration follows this pattern:
+
+~~~text
+ffi import name from "library path" {
+    -- regular Luau table fields
+}
+~~~
+
+The name becomes the local variable that receives the loaded library. Use a valid Luau identifier that is not a reserved keyword. The library path must be a quoted string.
+
+The options block is required. It can be empty as syntax, but a working import must provide at least one source of C declarations through headers or headerSource:
+
+~~~lua
+ffi import native from "libnative.so" {
+    headerSource = "int native_add(int a, int b);"
+}
+~~~
+
+### Import options
+
+The options use ordinary Luau table syntax and are passed to ffi.loadLib.
+
+| Option | Value | Purpose |
+| --- | --- | --- |
+| headers | Array of strings | Header files that declare the native functions and types. |
+| headerSource | String | C declarations written directly in the script. |
+| includeDirs | Array of strings | Extra directories for Clang to search for headers. |
+| defines | Array of strings | Preprocessor definitions used while reading headers. |
+| rawCStringReturns | Array of strings | Function names whose char pointer return values should remain native pointers. |
+
+Example using declarations directly:
+
+~~~lua
+ffi import mathlib from "libmath.so" {
+    headerSource = [[
+        double clamp_value(double value, double minimum, double maximum);
+    ]]
+}
+
+print(mathlib.clamp_value(12, 0, 10))
+~~~
+
+You can use headers, headerSource, or both. Put commas between table fields as you would in a normal Luau table.
+
+### Import syntax rules
+
+- ffi, import, and from must appear in that order.
+- The variable name must be an identifier.
+- The library path must use single or double quotes.
+- An options table enclosed in braces is mandatory.
+- Whitespace and comments are allowed between the declaration parts.
+- Nested table braces, quoted strings, long-bracket strings, and comments inside the options block are kept intact.
+- The declaration is recognized as code, not when the same text appears inside a quoted string or a Lua comment.
+
+## Struct declarations
+
+A struct declaration creates a Luau table class with a .new(fields) constructor:
+
+~~~lua
+struct Vec2
+    x: f32
+    y: f32 = 0
+end
+
+local position = new Vec2 {
+    x = 12,
+    y = 8,
+}
+~~~
+
+The declaration uses one field per line. Field names must be valid C identifiers and cannot be C keywords. Each field has a name, a type, and an optional default:
+
+~~~text
+struct Name
+    fieldName: type
+    anotherField: type = defaultExpression
+end
+~~~
+
+The closing end must be on its own line. Empty structs are not accepted.
+
+### Field types
+
+The following aliases are supported:
+
+| Struct type | C type |
+| --- | --- |
+| i8, int8, s8 | signed char |
+| u8, uint8 | unsigned char |
+| i16, int16, s16 | short |
+| u16, uint16 | unsigned short |
+| i32, int32, s32, int | int |
+| u32, uint32, uint | unsigned int |
+| i64, int64, s64 | long long |
+| u64, uint64 | unsigned long long |
+| f32, float | float |
+| f64, double, number | double |
+| bool, boolean | _Bool |
+| char | char |
+| string | const char * |
+| ptr | void * |
+
+A declared struct can be used as a field type. Add an asterisk to make a pointer to a declared struct or scalar type. The string and ptr aliases are already pointer types, so do not add another asterisk to them:
+
+~~~lua
+struct Vec3
+    x: f32
+    y: f32
+    z: f32
+end
+
+struct Entity
+    position: Vec3
+    parent: Entity*
+    identifier: u64
+end
+~~~
+
+When one struct contains another struct by value, declare the inner struct first. Pointer fields do not require the pointed-to struct to appear earlier.
+
+### Fixed-size arrays
+
+Add a fixed length in square brackets:
+
+~~~lua
+struct Transform
+    matrix: f32[16]
+    weights: f64[4]
+end
+~~~
+
+Array lengths must be between 1 and 4096. Fixed arrays of built-in pointer fields such as string, ptr, or scalar pointer aliases are not supported.
+
+### Defaults and constructor behavior
+
+A field without a default is required. A field with a default uses that Luau expression when the caller leaves the field out:
+
+~~~lua
+struct WindowOptions
+    width: i32 = 800
+    height: i32 = 600
+    title: string = "Infrared"
+    resizable: bool = true
+end
+
+local options = new WindowOptions {
+    width = 1280,
+}
+~~~
+
+The constructor:
+
+- Uses the supplied value when a field is present.
+- Evaluates the default expression when a field is nil.
+- Raises an error when a required field is missing.
+- Raises an error when the table contains an unknown field.
+- Does not perform runtime type conversion or type checking for field values.
+
+The constructor returns a table with the declared fields and the struct's metatable. It does not create a separate native allocation.
+
+### Constructor shorthand
+
+For a declared struct, this:
+
+~~~lua
+local point = new Vec2 {x = 4, y = 9}
+~~~
+
+becomes the regular Luau call:
+
+~~~lua
+local point = Vec2.new({x = 4, y = 9})
+~~~
+
+The shorthand requires a known struct name followed by a table constructor. Braces are matched, so nested tables can be used. Whitespace and comments are allowed between new, the struct name, and the opening brace.
+
+## Use structs with FFI
+
+Struct declarations can also provide the C definitions used by an FFI import:
+
+~~~lua
+struct Vec2
+    x: f32
+    y: f32
+end
+
+ffi import geometry from "libgeometry.so" {
+    headerSource = [[
+        Vec2 scale_vec2(Vec2 value, float factor);
+    ]]
+}
+
+local result = geometry.scale_vec2(new Vec2 {x = 3, y = 4}, 2)
+print(result.x, result.y)
+~~~
+
+Use the same struct name and field layout as the native library expects. Do not declare the same C struct a second time in headerSource or in an included header.
+
+The struct declaration gives the FFI the field definitions; the function signatures still need to be declared through headerSource or headers. See the [FFI guide](/docs/ffi) for function calls, pointers, and callbacks.
+
+## Comments and strings
+
+The transpiler leaves ordinary comments and strings alone. These are examples of text that are not treated as declarations:
+
+~~~lua
+-- ffi import ignored from "missing.so" {}
+
+local example = 'ffi import alsoIgnored from "missing.so" {}'
+local text = [[
+struct NotADeclaration
+    value: mystery
+end
+]]
+~~~
+
+Comments can also appear between FFI import tokens and in struct field lines.
+
+## Errors to watch for
+
+A declaration is rejected when it has a malformed import, invalid or missing struct name, duplicate struct or field, unsupported field type, empty struct, missing end, or a by-value nested struct declared after the struct that uses it.
+
+For FFI imports, make sure the library path is quoted and the options braces are present. For struct fields, check the type spelling and array length. Defaults must be valid Luau expressions.

@@ -1,0 +1,41 @@
+---
+title: Luau
+description: Create and run a separate Luau VM from a Luau script.
+---
+
+The @infrared/luau library provides helpers for compiling source and creating another Luau VM.
+
+## Compile source
+
+~~~lua
+local luau = require("@infrared/luau")
+
+local bytecode = luau.compile([[
+    print("Compiled by Infrared")
+]])
+~~~
+
+compile accepts Luau source code and returns compiled bytecode.
+
+## Create another VM
+
+~~~lua
+local luau = require("@infrared/luau")
+local child = luau.new()
+
+if not child:run('print("Hello from another VM")') then
+    warn(child:error())
+end
+
+child:close()
+~~~
+
+The VM object exposes:
+
+| Method | Description |
+| --- | --- |
+| run(source) | Executes Luau source and returns true on success or false on failure. |
+| error() | Returns the error from the last failed run, or an empty string after a successful run. |
+| close() | Closes the VM. |
+
+A VM created with luau.new() is separate from the VM running the current script. Closing it releases that VM. Do not call methods on it after closing it.

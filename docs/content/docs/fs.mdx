@@ -1,0 +1,57 @@
+---
+title: File system
+description: Luau API for working with files and directories.
+---
+
+The file system library is available through @infrared/fs. It works with paths on the machine running the application.
+
+~~~lua
+local fs = require("@infrared/fs")
+
+fs.writeFile("hello.txt", "Hello from Infrared!")
+
+local text = fs.readFile("hello.txt")
+print(text)
+
+print(fs.exists("hello.txt"))
+print(fs.listDir("."))
+~~~
+
+## Functions
+
+| Function | Description |
+| --- | --- |
+| readFile(path) | Reads a file and returns its contents as a string. |
+| writeFile(path, content) | Writes text to a file, creating or replacing it. |
+| exists(path) | Returns true when the path exists. |
+| removeFile(path) | Removes a file. |
+| createDir(path) | Creates a directory. The parent directory must already exist. |
+| removeDir(path) | Removes a directory and its contents. |
+| listDir(path) | Returns the names of the entries in a directory. |
+
+## Example
+
+~~~lua
+local fs = require("@infrared/fs")
+
+local folder = "save-data"
+if not fs.exists(folder) then
+    fs.createDir(folder)
+end
+
+local save = [[
+{
+    "level": 3,
+    "score": 1250
+}
+]]
+
+fs.writeFile(folder .. "/save.json", save)
+local names = fs.listDir(folder)
+
+for _, name in names do
+    print(name)
+end
+~~~
+
+Use writeFile only with content your application intends to save. removeFile permanently deletes the selected file, and removeDir deletes the selected directory and everything inside it.

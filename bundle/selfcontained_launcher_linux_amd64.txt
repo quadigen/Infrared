@@ -1,0 +1,288 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#define FOOTER_SIZE 314
+#define FOOTER_MAGIC "IRSKIA1\0"
+#define COPY_BUFFER_SIZE (128 * 1024)
+
+static uint16_t read_le16(const unsigned char *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint64_t read_le64(const unsigned char *p) {
+    uint64_t value = 0;
+    for (int i = 7; i >= 0; --i) value = (value << 8) | p[i];
+    return value;
+}
+
+static int mkdir_p(char *path) {
+    size_t length = strlen(path);
+    if (length == 0 || length >= PATH_MAX) return -1;
+    for (char *p = path + 1; *p; ++p) {
+        if (*p != '/') continue;
+        *p = '\0';
+        if (mkdir(path, 0700) != 0 && errno != EEXIST) return -1;
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) return -1;
+        *p = '/';
+    }
+    if (mkdir(path, 0700) != 0 && errno != EEXIST) return -1;
+    struct stat st;
+    return (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
+}
+
+static int write_range(int source, uint64_t offset, uint64_t size,
+                       const char *path, mode_t mode) {
+    int output = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
+    if (output < 0) return -1;
+
+    unsigned char buffer[COPY_BUFFER_SIZE];
+    uint64_t copied = 0;
+    while (copied < size) {
+        size_t amount = (size - copied > sizeof(buffer))
+            ? sizeof(buffer) : (size_t)(size - copied);
+        ssize_t count = pread(source, buffer, amount, (off_t)(offset + copied));
+        if (count <= 0) {
+            close(output);
+            unlink(path);
+            return -1;
+        }
+
+        size_t written = 0;
+        while (written < (size_t)count) {
+            ssize_t result = write(output, buffer + written, (size_t)count - written);
+            if (result <= 0) {
+                close(output);
+                unlink(path);
+                return -1;
+            }
+            written += (size_t)result;
+        }
+        copied += (uint64_t)count;
+    }
+
+    int failed = 0;
+    if (fchmod(output, mode) != 0) failed = 1;
+    if (fsync(output) != 0) failed = 1;
+    if (close(output) != 0) failed = 1;
+    if (failed) {
+        unlink(path);
+        return -1;
+    }
+    return 0;
+}
+
+static int remove_known_directory(const char *directory, const char *library_name) {
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/runtime", directory) >= (int)sizeof(path)) return -1;
+    unlink(path);
+    if (snprintf(path, sizeof(path), "%s/%s", directory, library_name) >= (int)sizeof(path)) return -1;
+    unlink(path);
+    return rmdir(directory);
+}
+
+static int file_matches(const char *path, uint64_t expected_size, int executable) {
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size != expected_size) return 0;
+    return !executable || (st.st_mode & 0111) != 0;
+}
+
+int main(int argc, char **argv) {
+    char self[PATH_MAX];
+    ssize_t self_length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (self_length <= 0 || self_length >= (ssize_t)sizeof(self) - 1) {
+        fprintf(stderr, "Infrared launcher: cannot locate its own executable\n");
+        return 126;
+    }
+    self[self_length] = '\0';
+
+    int source = open(self, O_RDONLY | O_CLOEXEC);
+    if (source < 0) {
+        perror("Infrared launcher: open executable");
+        return 126;
+    }
+
+    struct stat source_stat;
+    if (fstat(source, &source_stat) != 0 || source_stat.st_size < FOOTER_SIZE) {
+        fprintf(stderr, "Infrared launcher: missing embedded payload footer\n");
+        close(source);
+        return 126;
+    }
+
+    unsigned char footer[FOOTER_SIZE];
+    if (pread(source, footer, sizeof(footer), source_stat.st_size - FOOTER_SIZE) != (ssize_t)sizeof(footer) ||
+        memcmp(footer, FOOTER_MAGIC, 8) != 0) {
+        fprintf(stderr, "Infrared launcher: invalid embedded payload footer\n");
+        close(source);
+        return 126;
+    }
+
+    uint64_t runtime_size = read_le64(footer + 8);
+    uint64_t library_size = read_le64(footer + 16);
+    uint16_t library_name_size = read_le16(footer + 24);
+    uint64_t available = (uint64_t)source_stat.st_size - FOOTER_SIZE;
+    if (runtime_size == 0 || library_size == 0 || library_name_size == 0 ||
+        library_name_size > 255 || runtime_size > available ||
+        library_size > available - runtime_size) {
+        fprintf(stderr, "Infrared launcher: invalid embedded payload sizes\n");
+        close(source);
+        return 126;
+    }
+
+    char library_name[256];
+    memcpy(library_name, footer + 26, library_name_size);
+    library_name[library_name_size] = '\0';
+    if (strchr(library_name, '/') || strchr(library_name, '\\') ||
+        strcmp(library_name, ".") == 0 || strcmp(library_name, "..") == 0) {
+        fprintf(stderr, "Infrared launcher: invalid embedded library name\n");
+        close(source);
+        return 126;
+    }
+
+    char fingerprint[65];
+    for (int i = 0; i < 32; ++i) {
+        snprintf(fingerprint + i * 2, 3, "%02x", footer[282 + i]);
+    }
+    fingerprint[64] = '\0';
+
+    const char *xdg = getenv("XDG_CACHE_HOME");
+    const char *home = getenv("HOME");
+    char cache_root[PATH_MAX];
+    if (xdg && xdg[0] == '/') {
+        if (snprintf(cache_root, sizeof(cache_root), "%s/infrared/native", xdg) >= (int)sizeof(cache_root)) {
+            fprintf(stderr, "Infrared launcher: cache path is too long\n");
+            close(source);
+            return 126;
+        }
+    } else if (home && home[0] == '/') {
+        if (snprintf(cache_root, sizeof(cache_root), "%s/.cache/infrared/native", home) >= (int)sizeof(cache_root)) {
+            fprintf(stderr, "Infrared launcher: cache path is too long\n");
+            close(source);
+            return 126;
+        }
+    } else {
+        if (snprintf(cache_root, sizeof(cache_root), "/tmp/infrared-%lu/native", (unsigned long)getuid()) >= (int)sizeof(cache_root)) {
+            fprintf(stderr, "Infrared launcher: cache path is too long\n");
+            close(source);
+            return 126;
+        }
+    }
+    if (mkdir_p(cache_root) != 0) {
+        perror("Infrared launcher: create cache directory");
+        close(source);
+        return 126;
+    }
+
+    char app_directory[PATH_MAX];
+    char runtime_path[PATH_MAX];
+    char library_path[PATH_MAX];
+    char lock_path[PATH_MAX];
+    if (snprintf(app_directory, sizeof(app_directory), "%s/%s", cache_root, fingerprint) >= (int)sizeof(app_directory) ||
+        snprintf(runtime_path, sizeof(runtime_path), "%s/runtime", app_directory) >= (int)sizeof(runtime_path) ||
+        snprintf(library_path, sizeof(library_path), "%s/%s", app_directory, library_name) >= (int)sizeof(library_path) ||
+        snprintf(lock_path, sizeof(lock_path), "%s/%s.lock", cache_root, fingerprint) >= (int)sizeof(lock_path)) {
+        fprintf(stderr, "Infrared launcher: application path is too long\n");
+        close(source);
+        return 126;
+    }
+
+    int lock_file = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (lock_file < 0 || flock(lock_file, LOCK_EX) != 0) {
+        perror("Infrared launcher: lock cache");
+        if (lock_file >= 0) close(lock_file);
+        close(source);
+        return 126;
+    }
+
+    if (!file_matches(runtime_path, runtime_size, 1) ||
+        !file_matches(library_path, library_size, 0)) {
+        struct stat existing;
+        if (lstat(app_directory, &existing) == 0) {
+            if (!S_ISDIR(existing.st_mode) || S_ISLNK(existing.st_mode)) {
+                fprintf(stderr, "Infrared launcher: refusing to replace an unsafe cache path\n");
+                close(lock_file);
+                close(source);
+                return 126;
+            }
+            remove_known_directory(app_directory, library_name);
+        }
+
+        char temporary[PATH_MAX];
+        if (snprintf(temporary, sizeof(temporary), "%s/.extract-XXXXXX", cache_root) >= (int)sizeof(temporary)) {
+            fprintf(stderr, "Infrared launcher: temporary path is too long\n");
+            close(lock_file);
+            close(source);
+            return 126;
+        }
+        if (!mkdtemp(temporary)) {
+            perror("Infrared launcher: create temporary directory");
+            close(lock_file);
+            close(source);
+            return 126;
+        }
+
+        uint64_t runtime_offset = (uint64_t)source_stat.st_size - FOOTER_SIZE - runtime_size - library_size;
+        uint64_t library_offset = runtime_offset + runtime_size;
+        char temporary_runtime[PATH_MAX];
+        char temporary_library[PATH_MAX];
+        snprintf(temporary_runtime, sizeof(temporary_runtime), "%s/runtime", temporary);
+        snprintf(temporary_library, sizeof(temporary_library), "%s/%s", temporary, library_name);
+
+        if (write_range(source, library_offset, library_size, temporary_library, 0644) != 0 ||
+            write_range(source, runtime_offset, runtime_size, temporary_runtime, 0755) != 0) {
+            perror("Infrared launcher: extract embedded files");
+            remove_known_directory(temporary, library_name);
+            close(lock_file);
+            close(source);
+            return 126;
+        }
+
+        if (rename(temporary, app_directory) != 0) {
+            perror("Infrared launcher: publish extracted files");
+            remove_known_directory(temporary, library_name);
+            close(lock_file);
+            close(source);
+            return 126;
+        }
+    }
+
+    close(lock_file);
+    close(source);
+    if (!file_matches(runtime_path, runtime_size, 1) ||
+        !file_matches(library_path, library_size, 0)) {
+        fprintf(stderr, "Infrared launcher: extracted files are incomplete\n");
+        return 126;
+    }
+
+    const char *old_library_path = getenv("LD_LIBRARY_PATH");
+    char new_library_path[PATH_MAX * 2];
+    if (old_library_path && old_library_path[0]) {
+        if (snprintf(new_library_path, sizeof(new_library_path), "%s:%s", app_directory, old_library_path) >= (int)sizeof(new_library_path)) {
+            fprintf(stderr, "Infrared launcher: LD_LIBRARY_PATH is too long\n");
+            return 126;
+        }
+    } else {
+        if (snprintf(new_library_path, sizeof(new_library_path), "%s", app_directory) >= (int)sizeof(new_library_path)) {
+            fprintf(stderr, "Infrared launcher: LD_LIBRARY_PATH is too long\n");
+            return 126;
+        }
+    }
+    if (setenv("LD_LIBRARY_PATH", new_library_path, 1) != 0) {
+        perror("Infrared launcher: set LD_LIBRARY_PATH");
+        return 126;
+    }
+
+    execv(runtime_path, argv);
+    perror("Infrared launcher: start Infrared runtime");
+    return 126;
+}

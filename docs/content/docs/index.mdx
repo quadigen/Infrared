@@ -1,0 +1,33 @@
+---
+title: Infrared
+description: Luau API reference for Infrared's built-in libraries and language extensions.
+---
+
+Welcome to the Infrared API reference. These guides are written from the Luau side: how to require a library, which functions it exposes, and how to use it in a script.
+
+## Built-in libraries
+
+<Cards>
+  <Card title="FFI" description="Load native libraries and call their C functions from Luau." href="/docs/ffi" />
+  <Card title="File system" description="Read, write, list, create, and remove files and directories." href="/docs/fs" />
+  <Card title="Embedded files" description="Read files that were packaged with your application." href="/docs/embed" />
+  <Card title="Luau" description="Compile source and create a separate Luau VM from a script." href="/docs/luau" />
+  <Card title="SDL3" description="Create windows, draw with a renderer, and handle input." href="/docs/sdl3" />
+  <Card title="Skia" description="Draw shapes on a canvas and save PNG images." href="/docs/skia" />
+  <Card title="Vulkan" description="Initialize the system Vulkan loader." href="/docs/vulkan" />
+</Cards>
+
+## Language extensions
+
+Infrared also accepts a small set of additional Luau declarations for native interop.
+
+<Card title="Transpiler rules" description="Learn the FFI import syntax, struct declarations, field types, defaults, and constructor shorthand." href="/docs/transpiler" />
+
+Each library is available through Luau's require function. For example:
+
+~~~lua
+local fs = require("@infrared/fs")
+local sdl = require("@infrared/sdl")
+~~~
+
+Some libraries depend on the host platform or on the way an application was launched. Their guides call out those differences next to the relevant API.
