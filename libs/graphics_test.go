@@ -28,11 +28,35 @@ func TestGraphicsModulesRegisterWithProcessor(t *testing.T) {
 	if err := processor.RegisterUserdata[*SkiaCanvas](registry, runtime, "SkiaCanvas"); err != nil {
 		t.Fatal(err)
 	}
+	if err := processor.RegisterUserdata[*VulkanInstance](registry, runtime, "VulkanInstance"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*VulkanPhysicalDevice](registry, runtime, "VulkanPhysicalDevice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*VulkanDevice](registry, runtime, "VulkanDevice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*VulkanQueue](registry, runtime, "VulkanQueue"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*VulkanBuffer](registry, runtime, "VulkanBuffer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*VulkanCommandPool](registry, runtime, "VulkanCommandPool"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*VulkanCommandBuffer](registry, runtime, "VulkanCommandBuffer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*VulkanFence](registry, runtime, "VulkanFence"); err != nil {
+		t.Fatal(err)
+	}
 
 	for name, library := range map[string]any{
 		"@infrared/sdl":    SdlLib(),
 		"@infrared/skia":   &Skia{},
-		"@infrared/vulkan": &Vulkan{},
+		"@infrared/vulkan": VulkanLib(),
 	} {
 		if err := registry.Register(name, library); err != nil {
 			t.Fatalf("register %s: %v", name, err)
@@ -54,6 +78,14 @@ assert(type(sdl.createWindow) == "function")
 assert(type(skia.newCanvas) == "function")
 assert(type(vulkan.init) == "function")
 assert(type(vulkan.isInitialized) == "function")
+assert(type(vulkan.createInstance) == "function")
+assert(type(vulkan.queueFlags) == "table")
+assert(type(vulkan.bufferUsage) == "table")
+assert(type(vulkan.memoryProperties) == "table")
+assert(type(vulkan.commandBufferUsage) == "table")
+assert(vulkan.queueFlags.COMPUTE ~= nil)
+assert(vulkan.bufferUsage.TRANSFER_DST ~= nil)
+assert(vulkan.memoryProperties.HOST_VISIBLE ~= nil)
 `
 	if err := runtime.Do(script); err != nil {
 		t.Fatal(err)

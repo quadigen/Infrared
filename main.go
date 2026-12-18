@@ -46,6 +46,30 @@ func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, native
 	if err := processor.RegisterUserdata[*libs.SkiaCanvas](registry, v, "SkiaCanvas"); err != nil {
 		return err
 	}
+	if err := processor.RegisterUserdata[*libs.VulkanInstance](registry, v, "VulkanInstance"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.VulkanPhysicalDevice](registry, v, "VulkanPhysicalDevice"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.VulkanDevice](registry, v, "VulkanDevice"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.VulkanQueue](registry, v, "VulkanQueue"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.VulkanBuffer](registry, v, "VulkanBuffer"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.VulkanCommandPool](registry, v, "VulkanCommandPool"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.VulkanCommandBuffer](registry, v, "VulkanCommandBuffer"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.VulkanFence](registry, v, "VulkanFence"); err != nil {
+		return err
+	}
 
 	if err := registry.Register("@infrared/ffi", libs.NewFFIModuleWithImage(v, nativeImage)); err != nil {
 		return err
@@ -56,7 +80,7 @@ func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, native
 	if err := registry.Register("@infrared/sdl", libs.SdlLib()); err != nil {
 		return err
 	}
-	if err := registry.Register("@infrared/vulkan", &libs.Vulkan{}); err != nil {
+	if err := registry.Register("@infrared/vulkan", libs.VulkanLib()); err != nil {
 		return err
 	}
 	if err := registry.Register("@infrared/luau", &libs.Luau{}); err != nil {

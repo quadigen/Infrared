@@ -1,26 +1,204 @@
 ---
 title: Vulkan
-description: Luau API for initializing the system Vulkan loader.
+description: Low-level GPU device discovery, memory, buffers, command recording, and queue submission.
 ---
 
-The @infrared/vulkan library currently exposes two functions.
+The `@infrared/vulkan` module exposes a low-level Vulkan 1.0+ foundation. It gives Luau access to the Vulkan instance/device model, queue families, host-visible buffer memory, command buffers, transfer commands, queue submission, and fences.
 
-## Initialize Vulkan
+## Initialize and discover GPUs
 
 ~~~lua
-local vulkan = require("@infrared/vulkan")
+local vk = require("@infrared/vulkan")
 
-local ok, err = pcall(vulkan.init)
-if not ok then
-    error("Vulkan initialization failed: " .. tostring(err))
+vk.init()
+assert(vk.isInitialized())
+
+local instance = vk.createInstance(
+    "My application",
+    "Infrared",
+    0, -- 0 selects Vulkan 1.0
+    {}, -- required instance extensions
+    {}  -- validation layers
+)
+
+local devices = instance:enumeratePhysicalDevices()
+assert(#devices > 0, "No Vulkan physical devices were found")
+
+for index, gpu in ipairs(devices) do
+    local properties = gpu:properties()
+    print(index, properties.name, properties.vendorID, properties.deviceID)
+
+    for _, family in ipairs(gpu:queueFamilies()) do
+        print(
+            "queue family",
+            family.index,
+            family.queueCount,
+            family.graphics,
+            family.compute,
+            family.transfer
+        )
+    end
 end
-
-assert(vulkan.isInitialized())
 ~~~
 
-| Function | Description |
-| --- | --- |
-| init() | Loads the system Vulkan loader and initializes the Vulkan bindings. Initialization is performed once per process. |
-| isInitialized() | Returns true after initialization succeeds. |
+`createInstance(applicationName, engineName, apiVersion, extensions, layers)` creates a Vulkan instance. Pass `0` for the default API version (1.0.0), and Lua arrays of strings for enabled instance extensions and layers. Instance creation requires a functioning Vulkan loader and compatible driver.
 
-A working Vulkan loader and compatible graphics driver must be installed on the system. This library currently provides loader initialization only.
+Each physical device exposes:
+
+| Method | Returns |
+| --- | --- |
+| `properties()` | Device name, API and driver versions, vendor/device IDs, and device type. |
+| `queueFamilies()` | Queue-family indices, flags, queue counts, timestamp bits, and graphics/compute/transfer support. |
+| `memoryTypes()` | Memory type indices, property flags, and heap indices. |
+| `memoryHeaps()` | Heap indices, sizes in bytes, and heap flags. |
+| `deviceExtensions()` | Supported device extension names. |
+| `createDevice(queueFamilyIndex, queueCount, priority, extensions)` | Creates a logical device with queues from one family. |
+
+The `priority` argument must be between `0` and `1`. The requested queue count cannot exceed the selected family's queue count. This first wrapper enables one queue family per logical device; create separate devices when you need a different family.
+
+## Constants
+
+The module exports Vulkan flag values as tables:
+
+| Table | Values |
+| --- | --- |
+| `queueFlags` | `GRAPHICS`, `COMPUTE`, `TRANSFER`, `SPARSE_BINDING` |
+| `bufferUsage` | `TRANSFER_SRC`, `TRANSFER_DST`, `UNIFORM_TEXEL`, `STORAGE_TEXEL`, `UNIFORM`, `STORAGE`, `INDEX`, `VERTEX`, `INDIRECT` |
+| `memoryProperties` | `DEVICE_LOCAL`, `HOST_VISIBLE`, `HOST_COHERENT`, `HOST_CACHED`, `LAZILY_ALLOCATED` |
+| `deviceTypes` | `OTHER`, `INTEGRATED_GPU`, `DISCRETE_GPU`, `VIRTUAL_GPU`, `CPU` |
+| `commandBufferLevels` | `PRIMARY`, `SECONDARY` |
+| `commandBufferUsage` | `ONE_TIME_SUBMIT` |
+| `commandPoolFlags` | `TRANSIENT`, `RESET_COMMAND_BUFFER` |
+
+Combine flags with Luau's bit32 functions when more than one flag is required. For example:
+
+~~~lua
+local usage = bit32.bor(
+    vk.bufferUsage.TRANSFER_SRC,
+    vk.bufferUsage.VERTEX
+)
+~~~
+
+## Logical devices and queues
+
+After selecting a physical device and queue family, create a logical device and retrieve the enabled queue:
+
+~~~lua
+local gpu = devices[1]
+local families = gpu:queueFamilies()
+
+local graphicsFamily
+for _, family in ipairs(families) do
+    if family.graphics then
+        graphicsFamily = family
+        break
+    end
+end
+assert(graphicsFamily, "No graphics-capable queue family")
+
+local device = gpu:createDevice(graphicsFamily.index, 1, 1.0, {})
+local queue = device:getQueue(graphicsFamily.index, 0)
+
+device:waitIdle()
+queue:waitIdle()
+~~~
+
+A logical device exposes `getQueue(queueFamilyIndex, queueIndex)`, `waitIdle()`, `createBuffer(size, usageFlags, requiredMemoryFlags)`, `createHostBuffer(size, usageFlags)`, `createCommandPool(queueFamilyIndex, flags)`, and `destroy()`.
+
+`createHostBuffer` requests host-visible and host-coherent memory. For other memory requirements, use `createBuffer` and pass the required memory-property flags from `vk.memoryProperties`.
+
+## Buffers and host memory
+
+Create a source and destination buffer with the appropriate transfer usage flags. Host-visible buffers can be written and read directly by the CPU:
+
+~~~lua
+local source = device:createHostBuffer(
+    16,
+    vk.bufferUsage.TRANSFER_SRC
+)
+local destination = device:createHostBuffer(
+    16,
+    vk.bufferUsage.TRANSFER_DST
+)
+
+source:writeString("infrared-vulkan!", 0)
+local bytes = source:read(16, 0)
+
+print(source:size(), source:usage())
+~~~
+
+| Method | Description |
+| --- | --- |
+| `size()` | Requested buffer size in bytes. |
+| `usage()` | Buffer usage flags passed at creation. |
+| `write(data, offset)` | Writes a byte array at the specified byte offset. |
+| `writeString(text, offset)` | Writes string bytes at the specified byte offset. |
+| `read(size, offset)` | Reads a byte array from the specified byte range. |
+| `destroy()` | Destroys the buffer and frees its memory. |
+
+Reads and writes fail if the selected memory is not host-visible or the requested byte range exceeds the buffer. Non-coherent memory is flushed after writes and invalidated before reads.
+
+## Command buffers and transfer operations
+
+Command buffers are allocated from a command pool associated with the queue family. Record commands between `begin()` and `finish()`:
+
+~~~lua
+local pool = device:createCommandPool(
+    graphicsFamily.index,
+    vk.commandPoolFlags.RESET_COMMAND_BUFFER
+)
+local commandBuffer = pool:allocateCommandBuffer(
+    vk.commandBufferLevels.PRIMARY
+)
+
+commandBuffer:begin(vk.commandBufferUsage.ONE_TIME_SUBMIT)
+commandBuffer:copyBuffer(source, destination, 16, 0, 0)
+commandBuffer:finish()
+
+local fence = queue:submit(commandBuffer)
+fence:waitForever()
+
+local copiedBytes = destination:read(16, 0)
+print(copiedBytes)
+
+fence:destroy()
+pool:destroy()
+source:destroy()
+destination:destroy()
+device:destroy()
+instance:destroy()
+~~~
+
+| Command-buffer method | Description |
+| --- | --- |
+| `begin(flags)` | Begins command recording. |
+| `finish()` | Ends recording and makes the buffer executable. |
+| `reset(flags)` | Resets a non-recording, non-pending command buffer. |
+| `copyBuffer(source, destination, size, sourceOffset, destinationOffset)` | Records a buffer-to-buffer copy. Ranges must be in-bounds and 4-byte aligned; source/destination need `TRANSFER_SRC`/`TRANSFER_DST` usage. |
+| `fillBuffer(destination, offset, size, value)` | Fills an aligned destination range with a 32-bit pattern. Destination needs `TRANSFER_DST` usage. |
+| `isRecording()`, `isExecutable()`, `isPending()` | Reports command-buffer state. |
+
+A submitted command buffer cannot be reset or submitted again while pending execution. A fence returned by `queue:submit(commandBuffer)` tracks completion:
+
+| Fence method | Description |
+| --- | --- |
+| `wait(timeoutNanoseconds)` | Waits up to the supplied timeout and returns `completed, error`. |
+| `waitForever()` | Waits until the submission completes. |
+| `isSignaled()` | Checks whether the fence has signaled. |
+| `destroy()` | Destroys a signaled fence. |
+
+## Resource lifetime
+
+Destroy resources in dependency order:
+
+1. Wait for submitted work to finish.
+2. Destroy fences.
+3. Destroy buffers and command pools.
+4. Destroy the logical device.
+5. Destroy the Vulkan instance.
+
+The wrapper rejects destroying an instance while logical devices are alive, and rejects destroying a device while its buffers, command pools, or fences remain alive. Keep the instance alive for as long as you use physical-device handles.
+
+## Current scope
+
+This expansion provides device discovery and a usable buffer/command-submission path. It is not yet a complete rendering backend. Surface creation, swapchains and presentation, images and image views, render passes, shader modules, descriptor sets, graphics/compute pipelines, and synchronization primitives beyond fences still need to be added.
