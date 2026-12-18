@@ -45,6 +45,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Install MoltenVK
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install molten-vk
+          echo "CGO_LDFLAGS=-L$(brew --prefix molten-vk)/lib ${CGO_LDFLAGS:-}" >> "$GITHUB_ENV"
+
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -102,7 +109,7 @@ jobs:
           cache: true
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android NDK
         run: sdkmanager "ndk;27.2.12479018"

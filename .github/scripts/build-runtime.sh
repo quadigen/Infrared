@@ -39,6 +39,7 @@ case "$RUNNER_OS" in
     ;;
   macOS)
     cp "$skia_dir/skia/lib/darwin_${GOARCH}/libSkiaSharp.dylib" dist/
+    cp "$(brew --prefix molten-vk)/lib/libMoltenVK.dylib" dist/
     ;;
   *)
     echo "Unsupported runner OS: $RUNNER_OS" >&2
