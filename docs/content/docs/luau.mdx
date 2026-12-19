@@ -1,9 +1,9 @@
 ---
 title: Luau
-description: Create and run a separate Luau VM from a Luau script.
+description: Compile Luau source and create a separate Luau virtual machine from a script.
 ---
 
-The @infrared/luau library provides helpers for compiling source and creating another Luau VM.
+The `@infrared/luau` module provides helpers for compiling source code and creating another Luau VM.
 
 ## Compile source
 
@@ -11,11 +11,14 @@ The @infrared/luau library provides helpers for compiling source and creating an
 local luau = require("@infrared/luau")
 
 local bytecode = luau.compile([[
-    print("Compiled by Infrared")
+    local message = "Compiled by Infrared"
+    print(message)
 ]])
+
+print("Compiled", #bytecode, "bytes")
 ~~~
 
-compile accepts Luau source code and returns compiled bytecode.
+`compile(source)` accepts Luau source and returns compiled bytecode. The bytecode is a string of bytes. You can pass it to native code or store it, but it is not a standalone executable.
 
 ## Create another VM
 
@@ -30,12 +33,12 @@ end
 child:close()
 ~~~
 
-The VM object exposes:
+A VM created with `luau.new()` is separate from the VM running the current script.
 
 | Method | Description |
 | --- | --- |
-| run(source) | Executes Luau source and returns true on success or false on failure. |
-| error() | Returns the error from the last failed run, or an empty string after a successful run. |
-| close() | Closes the VM. |
+| `run(source)` | Compiles and executes source in the child VM. Returns `true` on success or `false` on failure. |
+| `error()` | Returns the error from the last failed run, or an empty string after a successful run. |
+| `close()` | Closes the VM and releases its resources. |
 
-A VM created with luau.new() is separate from the VM running the current script. Closing it releases that VM. Do not call methods on it after closing it.
+Do not call methods on the child VM after closing it. The child VM has its own state and does not automatically share local variables or globals with the current script.

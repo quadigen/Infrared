@@ -14,6 +14,8 @@ github.com/go-webgpu/goffi v0.6.10 h1:jzrLGwI8OiDm4T58xQX3qGZO0lzv0hUbn0WcOoVMd9
 github.com/go-webgpu/goffi v0.6.10/go.mod h1:0HKm3HU9xNd08zOXeL6QMq0K1/AP46J5NFob6Kh0MdM=
 github.com/hoonfeng/goskia v0.0.0-20261025111959-bfdfcde209eb h1:xpBdJdnOAXLk5w3yz83qoTvbc0gkGqpQVxfQzjFtqfM=
 github.com/hoonfeng/goskia v0.0.0-20261025111959-bfdfcde209eb/go.mod h1:LWohuKCOU8WPB8rFOijMJA0t4gk2e4IZigpvHEiLTvM=
+github.com/pelletier/go-toml/v2 v2.2.4 h1:mye9XuhQ6gvn5h28+VilKrrPoQVanw5PMw/TB0t5Ec4=
+github.com/pelletier/go-toml/v2 v2.2.4/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=
 github.com/vulkan-go/vulkan v0.0.0-20221209234627-c0a353ae26c8 h1:qPHDyQTLtn40kezY6y4UL7bH7Z0Im9wSu1tQtM2wbUU=
 github.com/vulkan-go/vulkan v0.0.0-20221209234627-c0a353ae26c8/go.mod h1:Y5Ti1uUBdKDsb0W8aPtIo9krs+29Y7p6Bc9yyy4AM6g=
 golang.org/x/sys v0.48.0 h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=

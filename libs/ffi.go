@@ -89,8 +89,9 @@ type nativeFunction struct {
 }
 
 type FFIModule struct {
-	vm          *vm.VM
-	nativeImage *linker.Image
+	vm              *vm.VM
+	nativeImage     *linker.Image
+	nativeLibraries map[string]string
 }
 
 func NewFFIModule(v *vm.VM) *FFIModule {
@@ -98,7 +99,15 @@ func NewFFIModule(v *vm.VM) *FFIModule {
 }
 
 func NewFFIModuleWithImage(v *vm.VM, image *linker.Image) *FFIModule {
-	return &FFIModule{vm: v, nativeImage: image}
+	return NewFFIModuleWithNativeLibraries(v, image, nil)
+}
+
+func NewFFIModuleWithNativeLibraries(v *vm.VM, image *linker.Image, libraries map[string]string) *FFIModule {
+	copy := make(map[string]string, len(libraries))
+	for name, path := range libraries {
+		copy[name] = path
+	}
+	return &FFIModule{vm: v, nativeImage: image, nativeLibraries: copy}
 }
 
 func FFILib(v *vm.VM) map[string]any {
@@ -109,12 +118,22 @@ func (module *FFIModule) LuauMembers() map[string]any {
 	v := module.vm
 	return map[string]any{
 		"loadLib": func(path string, optionList ...map[string]any) (map[string]any, error) {
+			logicalPath := path
+			if strings.HasPrefix(path, "@native/") {
+				alias := strings.TrimPrefix(path, "@native/")
+				resolved, ok := module.nativeLibraries[alias]
+				if !ok {
+					return nil, fmt.Errorf("native library %q has not been built for this application", alias)
+				}
+				path = resolved
+			}
+
 			options := map[string]any{}
 			if len(optionList) > 0 && optionList[0] != nil {
 				options = optionList[0]
 			}
 
-			declarations, aliases, structs, err := parseHeaderFunctions(options)
+			declarations, aliases, structs, enumConstants, err := parseHeaderWithEnums(options)
 			if err != nil {
 				return nil, err
 			}
@@ -125,7 +144,7 @@ func (module *FFIModule) LuauMembers() map[string]any {
 			}
 
 			library := &FFILibrary{
-				Name:       path,
+				Name:       logicalPath,
 				Path:       path,
 				Loaded:     true,
 				handle:     handle,
@@ -165,16 +184,25 @@ func (module *FFIModule) LuauMembers() map[string]any {
 				"Loaded":        true,
 				"FunctionCount": len(functions),
 				"Functions":     functions,
+				"EnumCount":     len(enumConstants),
+				"Constants":     enumConstants,
 				"Skipped":       append([]string(nil), library.skipped...),
 			}
 			reserved := map[string]bool{
 				"Name": true, "Path": true, "Loaded": true, "FunctionCount": true,
-				"Functions": true, "Skipped": true, "close": true, "isLoaded": true,
-				"structs": true, "readStruct": true, "writeStruct": true,
+				"Functions": true, "EnumCount": true, "Constants": true, "Skipped": true,
+				"close": true, "isLoaded": true, "structs": true, "readStruct": true, "writeStruct": true,
 			}
 			for name, function := range functions {
 				if !reserved[name] {
 					object[name] = function
+				}
+			}
+			for name, value := range enumConstants {
+				if !reserved[name] {
+					if _, exists := functions[name]; !exists {
+						object[name] = value
+					}
 				}
 			}
 			object["close"] = func() error {
@@ -267,7 +295,7 @@ func (module *FFIModule) loadLinked(name string, options map[string]any) (map[st
 		return nil, fmt.Errorf("linked library name is required")
 	}
 
-	declarations, aliases, structs, err := parseHeaderFunctions(options)
+	declarations, aliases, structs, enumConstants, err := parseHeaderWithEnums(options)
 	if err != nil {
 		return nil, err
 	}
@@ -318,17 +346,26 @@ func (module *FFIModule) loadLinked(name string, options map[string]any) (map[st
 		"Native":        true,
 		"FunctionCount": len(functions),
 		"Functions":     functions,
+		"EnumCount":     len(enumConstants),
+		"Constants":     enumConstants,
 		"Skipped":       append([]string(nil), library.skipped...),
 	}
 	reserved := map[string]bool{
 		"Name": true, "Path": true, "Loaded": true, "Native": true,
-		"FunctionCount": true, "Functions": true, "Skipped": true,
-		"close": true, "isLoaded": true, "structs": true,
-		"readStruct": true, "writeStruct": true,
+		"FunctionCount": true, "Functions": true, "EnumCount": true,
+		"Constants": true, "Skipped": true, "close": true,
+		"isLoaded": true, "structs": true, "readStruct": true, "writeStruct": true,
 	}
 	for functionName, function := range functions {
 		if !reserved[functionName] {
 			object[functionName] = function
+		}
+	}
+	for constantName, value := range enumConstants {
+		if !reserved[constantName] {
+			if _, exists := functions[constantName]; !exists {
+				object[constantName] = value
+			}
 		}
 	}
 	object["close"] = func() error {

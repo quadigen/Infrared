@@ -332,7 +332,14 @@ func CollectLuauModules(root string) ([]Asset, error) {
 		if entry.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("bundle: symbolic links are not supported: %s", path)
 		}
-		if entry.IsDir() || !entry.Type().IsRegular() {
+		if entry.IsDir() {
+			switch entry.Name() {
+			case ".git", ".infrared", "node_modules", "vendor", "dist":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
 			return nil
 		}
 		name := entry.Name()

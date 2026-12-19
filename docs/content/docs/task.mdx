@@ -1,65 +1,76 @@
 ---
 title: Task Scheduler
-description: Cooperative Luau tasks, waits, delays, deferred work, and cancellation.
+description: Schedule cooperative Luau coroutines with spawn, wait, defer, delay, and cancel.
 ---
 
-Infrared provides a global `task` library for scheduling Luau coroutines. You can also access the same library with `require("@infrared/task")`.
+Infrared provides a global `task` library. You can also load it with `require("@infrared/task")`.
+
+The scheduler is cooperative. A task runs on the Luau VM thread until it finishes or yields with `task.wait()`.
 
 ## Spawn a task
 
-```lua
+~~~lua
 task.spawn(function(message)
     print(message)
 
     local elapsed = task.wait(0.5)
     print("Resumed after", elapsed, "seconds")
 end, "Hello from a task")
-```
+~~~
 
 `task.spawn(callback, ...)` creates a coroutine and resumes it immediately. The callback runs until it returns or calls `task.wait()`. Additional arguments are passed to the callback. The function returns the coroutine thread.
 
 ## Wait
 
-```lua
+~~~lua
 local elapsed = task.wait(1)
 print("Waited", elapsed, "seconds")
-```
+~~~
 
-`task.wait(seconds?)` suspends the current scheduled coroutine. With no argument it waits for approximately one frame (1/60 second). A zero or negative duration also yields until the next scheduler tick. It returns the actual elapsed time in seconds, which can be slightly longer than requested.
+`task.wait(seconds?)` suspends the current scheduled coroutine. With no argument it waits for approximately one frame, or 1/60 second. A zero or negative duration also yields for one frame. The function returns the actual elapsed time in seconds.
 
-Infrared wraps the application entry script in a scheduled coroutine, so `task.wait()` can be used at the top level as well as inside callbacks created with `task.spawn`.
+Infrared wraps the entry script in a scheduled coroutine. This means `task.wait()` can be used at the top level as well as inside callbacks started with `task.spawn()`.
 
-## Defer and delay
+Calling `task.wait()` from a coroutine that was not created by the scheduler raises an error.
 
-```lua
+## Defer work
+
+~~~lua
 task.defer(function()
     print("Runs after the current task yields or finishes")
 end)
+~~~
 
-task.delay(2, function(message)
+`task.defer(callback, ...)` queues a callback for the current scheduler time. It runs after the current callback yields or returns and the scheduler selects the queued task. It returns the callback's coroutine thread.
+
+## Delay work
+
+~~~lua
+local thread = task.delay(2, function(message)
     print(message)
 end, "Runs after approximately two seconds")
-```
+~~~
 
-- `task.defer(callback, ...)` queues a callback to run after the current task yields or finishes.
-- `task.delay(seconds, callback, ...)` queues a callback to run after the specified delay.
-
-Both functions return the coroutine thread for their callback.
+`task.delay(seconds, callback, ...)` queues a callback to run after the requested delay. Negative delays are treated as zero. The function returns the callback's coroutine thread.
 
 ## Cancel a task
 
-```lua
+~~~lua
 local thread = task.delay(10, function()
     print("This will not run")
 end)
 
 task.cancel(thread)
-```
+~~~
 
-`task.cancel(thread)` prevents a queued task from being resumed.
+`task.cancel(thread)` marks a queued task as cancelled so the scheduler will not resume it. The argument must be a coroutine thread.
 
-## Execution model
+## Scheduler behavior
 
-The scheduler is cooperative and runs Luau tasks sequentially on the VM thread. It is not parallel execution: a callback that performs a long operation without yielding prevents other scheduled callbacks from running. While waiting for a due task, Infrared checks SDL's event queue approximately every 8 milliseconds when SDL video is initialized. This keeps the native event queue fresh without consuming events; resumed Luau code can retrieve them through `sdl.pollEvents()`. It does not make blocking native calls asynchronous or automatically dispatch events to Luau callbacks.
+Tasks are selected by their scheduled time. Tasks with the same due time are resumed in insertion order. The scheduler runs one Luau callback at a time.
 
-Keep windowing, input, and graphics operations on the application thread. Use task scheduling to structure Luau work, not as a substitute for native worker threads or asynchronous I/O.
+This is not parallel execution. A callback that runs a long operation without yielding prevents other scheduled callbacks from running. A blocking native function or synchronous network request can therefore pause other tasks.
+
+While the scheduler waits for delayed work, Infrared pumps the SDL event queue approximately every 8 milliseconds when SDL video is initialized. This keeps native events current without consuming them. Your script can still retrieve events through `sdl.pollEvent()` or `sdl.pollEvents()`.
+
+Use tasks to organize cooperative Luau work. They are not a replacement for native worker threads or asynchronous I/O.

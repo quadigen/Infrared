@@ -1,9 +1,11 @@
 ---
 title: File system
-description: Luau API for working with files and directories.
+description: Read and write files, manage directories, and watch filesystem changes from Luau.
 ---
 
-The file system library is available through @infrared/fs. It works with paths on the machine running the application.
+Use `@infrared/fs` to work with files and directories on the machine running your application.
+
+## Read and write files
 
 ~~~lua
 local fs = require("@infrared/fs")
@@ -17,53 +19,19 @@ print(fs.exists("hello.txt"))
 print(fs.listDir("."))
 ~~~
 
-## Functions
-
 | Function | Description |
 | --- | --- |
-| readFile(path) | Reads a file and returns its contents as a string. |
-| writeFile(path, content) | Writes text to a file, creating or replacing it. |
-| exists(path) | Returns true when the path exists. |
-| removeFile(path) | Removes a file. |
-| createDir(path) | Creates a directory. The parent directory must already exist. |
-| removeDir(path) | Removes a directory and its contents. |
-| listDir(path) | Returns the names of the entries in a directory. |
-| watch(path) | Watches a file or directory for changes. Directory watches are not recursive. |
-| watchRecursive(path) | Watches a directory and all existing subdirectories, and automatically watches new subdirectories. |
+| `readFile(path)` | Reads a file and returns its contents as a string. |
+| `writeFile(path, content)` | Writes a string to a file, creating it or replacing its contents. |
+| `exists(path)` | Returns `true` when the path exists. |
+| `removeFile(path)` | Removes a file. |
+| `createDir(path)` | Creates one directory. Its parent directory must already exist. |
+| `removeDir(path)` | Removes a directory and everything inside it. |
+| `listDir(path)` | Returns the names of entries in a directory. |
 
-A watcher provides these methods:
+`listDir()` returns entry names, not full paths. The results are sorted by name.
 
-| Method | Description |
-| --- | --- |
-| add(path) | Adds another file or directory to the watcher. |
-| remove(path) | Stops watching a path. Recursive watchers also remove nested watches. |
-| poll() | Returns the next pending event, or nil when no event is ready. |
-| wait(timeoutMilliseconds) | Waits for an event, returning nil when the timeout expires. A timeout of zero polls without waiting. |
-| close() | Releases the native watcher. |
-| isClosed() | Returns whether the watcher has been closed. |
-
-Events are tables with `path`, `operation`, `create`, `write`, `remove`, `rename`, and `chmod` fields. The operation field contains the native operation names, which can be combined (for example, `CREATE|WRITE`). File notifications can be duplicated or coalesced by the operating system, so treat them as signals to re-read the affected file instead of as a guaranteed one-event-per-write log.
-
-## Watch for changes
-
-~~~lua
-local fs = require("@infrared/fs")
-
-local watcher = fs.watchRecursive("assets")
-
-while true do
-    local event = watcher:wait(1000)
-    if event then
-        print(event.operation, event.path)
-    end
-end
-
-watcher:close()
-~~~
-
-`wait()` blocks the calling Luau coroutine until an event arrives or the timeout expires. Watcher events are collected on a Go worker and returned to Luau on the thread that owns the VM; filesystem notifications never call Luau from a background goroutine.
-
-## Example
+## Work with a save directory
 
 ~~~lua
 local fs = require("@infrared/fs")
@@ -81,11 +49,56 @@ local save = [[
 ]]
 
 fs.writeFile(folder .. "/save.json", save)
-local names = fs.listDir(folder)
 
-for _, name in names do
+for _, name in fs.listDir(folder) do
     print(name)
 end
 ~~~
 
-Use writeFile only with content your application intends to save. removeFile permanently deletes the selected file, and removeDir deletes the selected directory and everything inside it.
+`createDir()` creates only the requested directory. Create missing parent directories one at a time. `removeDir()` is recursive and permanently deletes the directory contents.
+
+## Watch for changes
+
+The file system module can watch individual files and directories.
+
+~~~lua
+local fs = require("@infrared/fs")
+
+local watcher = fs.watch("config")
+-- Use fs.watchRecursive("assets") to include subdirectories.
+
+while true do
+    local event = watcher:wait(1000)
+    if event then
+        print(event.operation, event.path)
+    end
+end
+
+watcher:close()
+~~~
+
+| Function | Description |
+| --- | --- |
+| `watch(path)` | Watches a file or directory. Directory watches are not recursive. |
+| `watchRecursive(path)` | Watches a directory and its existing subdirectories. New subdirectories are added automatically. |
+
+A watcher exposes these methods:
+
+| Method | Description |
+| --- | --- |
+| `add(path)` | Adds a file or directory to the watcher. |
+| `remove(path)` | Stops watching a path. Recursive watchers also remove nested watches. |
+| `poll()` | Returns the next pending event, or `nil` when no event is ready. |
+| `wait(timeoutMilliseconds)` | Waits for an event. A positive value is a timeout in milliseconds. Zero performs a non-blocking poll. Negative values are rejected. Returns `nil` when no event arrives before the timeout or the watcher is closed. |
+| `close()` | Releases the native watcher. |
+| `isClosed()` | Returns whether the watcher has been closed. |
+
+Events are tables with the fields `path`, `operation`, `create`, `write`, `remove`, `rename`, and `chmod`. The operation field contains the native operation names. Multiple operations can be combined into one event.
+
+Filesystem notifications are supplied by the operating system. They can be duplicated or coalesced, so treat an event as a signal to re-read the affected path. Do not assume there is exactly one event for each write.
+
+## Execution model
+
+Watcher notifications are collected on a Go worker. Luau receives events on the thread that owns the VM. The watcher does not call Luau from a background goroutine.
+
+`wait()` yields the calling scheduled coroutine while it waits. It does not create a parallel Luau thread. See the [Task Scheduler guide](/docs/task) for the runtime's cooperative scheduling model.

@@ -14,4 +14,7 @@ require (
 	golang.org/x/sys v0.48.0
 )
 
-require github.com/Zyko0/purego-gen v0.0.2 // indirect
+require (
+	github.com/Zyko0/purego-gen v0.0.2 // indirect
+	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
+)

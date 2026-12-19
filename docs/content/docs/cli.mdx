@@ -1,0 +1,129 @@
+---
+title: Command line
+description: Run Luau scripts, compile bytecode, build executables, and package native code and assets.
+---
+
+The `infrared` command can run a script, compile bytecode, or create a standalone executable. Most projects only need the normal run command.
+
+## Run a script
+
+~~~sh
+infrared src/main.luau
+~~~
+
+For a project, Infrared finds the nearest `infrared.toml`, installs declared Ember packages, builds native imports, transpiles the entry script and project source modules, then compiles Luau bytecode.
+
+It creates a bundled executable in a `dist` directory beside the entry script and launches it. For example, running `infrared src/main.luau` creates `src/dist/main` on Linux and macOS, or `src/dist/main.exe` on Windows.
+
+A source file can use the built-in modules:
+
+~~~lua
+local fs = require("@infrared/fs")
+fs.writeFile("run.txt", "The application is running")
+print(fs.readFile("run.txt"))
+~~~
+
+## Initialize a project
+
+~~~sh
+infrared init
+~~~
+
+This creates `infrared.toml`, `ember.toml`, `.gitignore`, and `src/main.luau`. You can pass a directory and project name:
+
+~~~sh
+infrared init ./my-app MyApp
+~~~
+
+See [Projects and native imports](/docs/projects) for the manifest and dependency configuration.
+
+## Compile Luau bytecode
+
+~~~sh
+infrared --compile src/main.luau build/main.luauc
+~~~
+
+This mode prepares the project and compiles the entry script to Luau bytecode. It does not create a standalone executable. If you omit the output path, Infrared writes a `.luauc` file beside the input.
+
+## Run bytecode
+
+~~~sh
+infrared --run-bytecode build/main.luauc
+~~~
+
+The bytecode file must belong to the project you want to run. Infrared locates the project from the file path, prepares the project's dependencies, then loads the bytecode in the runtime.
+
+## Build a bundle explicitly
+
+~~~sh
+infrared --bundle src/main.luau dist/MyApp assets
+~~~
+
+The arguments are the entry script, output executable, and an optional asset directory. On Windows, use an output name ending in `.exe`.
+
+The bundle contains the runtime, compiled Luau modules, and built native libraries. Files in the optional asset directory are embedded. They can be read through `@infrared/embed`:
+
+~~~lua
+local embedded = require("@infrared/embed")
+local message = embedded.readText("text/greeting.txt")
+print(message)
+~~~
+
+Embedded files are read-only. Use `@infrared/fs` to write application data to the host filesystem.
+
+## Link native object files
+
+The `--link-native` mode packages native object files into an Infrared native archive:
+
+~~~sh
+infrared --link-native build/native.irn build/add.o build/math.o
+~~~
+
+The object files must already be compiled for the target platform and architecture. This command does not compile C or C++ source files.
+
+Pass the archive to `--bundle` with `--native`:
+
+~~~sh
+infrared --bundle src/main.luau dist/MyApp assets --native build/native.irn
+~~~
+
+The bundled native image can be accessed through `ffi.loadLinked()`. See the [FFI guide](/docs/ffi) for linked symbol declarations.
+
+## Run an existing bundle
+
+~~~sh
+infrared --run-bundle dist/MyApp
+~~~
+
+You can also launch a bundled executable directly from your operating system.
+
+## Package manager commands
+
+Infrared forwards these project commands to Ember:
+
+~~~sh
+infrared install
+infrared add package-name
+infrared remove package-name
+infrared update
+infrared list
+infrared tree
+infrared search package-name
+infrared info package-name
+~~~
+
+The `list` command is an alias for `tree`. The `update` command refreshes installed dependencies. Install Ember's `embr` executable and make sure it is available on PATH before using these commands.
+
+## Command summary
+
+| Command | Purpose |
+| --- | --- |
+| `infrared <script.luau>` | Build and launch an executable for a script. |
+| `infrared init [directory] [name]` | Create a project. |
+| `infrared --compile <script> [output.luauc]` | Compile bytecode. |
+| `infrared --run-bytecode <file.luauc>` | Run bytecode in its project. |
+| `infrared --bundle <script> <output> [assets] [--native archive.irn]` | Create a standalone executable. |
+| `infrared --link-native <output.irn> <object.o>...` | Package native object files. |
+| `infrared --run-bundle <executable>` | Launch an existing bundle. |
+| `infrared install/add/remove/update/list/tree/search/info` | Manage Ember packages. |
+

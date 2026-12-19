@@ -15,13 +15,14 @@ import (
 )
 
 type clangASTNode struct {
-	Kind               string `json:"kind"`
-	Name               string `json:"name"`
-	MangledName        string `json:"mangledName"`
-	Variadic           bool   `json:"variadic"`
-	CompleteDefinition bool   `json:"completeDefinition"`
-	TagUsed            string `json:"tagUsed"`
-	IsBitfield         bool   `json:"isBitfield"`
+	Kind               string          `json:"kind"`
+	Name               string          `json:"name"`
+	MangledName        string          `json:"mangledName"`
+	Variadic           bool            `json:"variadic"`
+	CompleteDefinition bool            `json:"completeDefinition"`
+	TagUsed            string          `json:"tagUsed"`
+	IsBitfield         bool            `json:"isBitfield"`
+	Value              json.RawMessage `json:"value"`
 	Type               struct {
 		QualType          string `json:"qualType"`
 		DesugaredQualType string `json:"desugaredQualType"`
@@ -64,11 +65,16 @@ var (
 )
 
 func parseHeaderFunctions(options map[string]any) ([]clangFunction, map[string]string, map[string]*clangStruct, error) {
+	functions, aliases, structs, _, err := parseHeaderWithEnums(options)
+	return functions, aliases, structs, err
+}
+
+func parseHeaderWithEnums(options map[string]any) ([]clangFunction, map[string]string, map[string]*clangStruct, map[string]int64, error) {
 	headers := stringList(options["headers"])
 	generatedStructSource, _ := options["generatedStructSource"].(string)
 	headerSource, _ := options["headerSource"].(string)
 	if len(headers) == 0 && strings.TrimSpace(headerSource) == "" {
-		return nil, nil, nil, fmt.Errorf("native library loading requires options.headers or options.headerSource")
+		return nil, nil, nil, nil, fmt.Errorf("native library loading requires options.headers or options.headerSource")
 	}
 
 	var source strings.Builder
@@ -83,7 +89,7 @@ func parseHeaderFunctions(options map[string]any) ([]clangFunction, map[string]s
 	for _, header := range headers {
 		header = strings.TrimSpace(header)
 		if header == "" || strings.ContainsAny(header, "\r\n") {
-			return nil, nil, nil, fmt.Errorf("invalid header name %q", header)
+			return nil, nil, nil, nil, fmt.Errorf("invalid header name %q", header)
 		}
 		fmt.Fprintf(&source, "#include %q\n", header)
 	}
@@ -113,18 +119,23 @@ func parseHeaderFunctions(options map[string]any) ([]clangFunction, map[string]s
 	output, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, nil, nil, fmt.Errorf("clang header parsing timed out: %w", ctx.Err())
+			return nil, nil, nil, nil, fmt.Errorf("clang header parsing timed out: %w", ctx.Err())
 		}
 		detail := strings.TrimSpace(stderr.String())
 		if detail == "" {
 			detail = err.Error()
 		}
-		return nil, nil, nil, fmt.Errorf("clang could not parse the supplied headers: %s", detail)
+		return nil, nil, nil, nil, fmt.Errorf("clang could not parse the supplied headers: %s", detail)
 	}
 
 	var root clangASTNode
 	if err := json.Unmarshal(output, &root); err != nil {
-		return nil, nil, nil, fmt.Errorf("could not decode Clang AST: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("could not decode Clang AST: %w", err)
+	}
+
+	enumConstants := make(map[string]int64)
+	if err := collectEnumConstants(&root, enumConstants); err != nil {
+		return nil, nil, nil, nil, err
 	}
 
 	aliases := make(map[string]string)
@@ -150,7 +161,7 @@ func parseHeaderFunctions(options map[string]any) ([]clangFunction, map[string]s
 
 	layouts, err := dumpRecordLayouts(source.String(), clangPath, options)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for key, record := range structs {
 		layout, exists := layouts[key]
@@ -173,7 +184,7 @@ func parseHeaderFunctions(options map[string]any) ([]clangFunction, map[string]s
 	seen := make(map[string]bool)
 	collectFunctions(&root, &functions, seen)
 
-	return functions, aliases, structs, nil
+	return functions, aliases, structs, enumConstants, nil
 }
 
 func collectStructs(node *clangASTNode, structs map[string]*clangStruct, aliases map[string]string) {
@@ -254,6 +265,74 @@ func dumpRecordLayouts(source, clangPath string, options map[string]any) (map[st
 		}
 	}
 	return layouts, nil
+}
+
+func collectEnumConstants(node *clangASTNode, constants map[string]int64) error {
+	// Enum declarations inside function bodies are local implementation details,
+	// not part of the imported library's public C API.
+	if node.Kind == "FunctionDecl" || node.Kind == "CXXMethodDecl" || node.Kind == "BlockDecl" {
+		return nil
+	}
+
+	if node.Kind == "EnumDecl" {
+		nextValue := int64(0)
+		hasNextValue := true
+		for i := range node.Inner {
+			enumerator := &node.Inner[i]
+			if enumerator.Kind != "EnumConstantDecl" || enumerator.Name == "" {
+				continue
+			}
+			if !hasNextValue {
+				return fmt.Errorf("C enum %q: implicit value after the maximum signed 64-bit value is unsupported", node.Name)
+			}
+
+			value := nextValue
+			if explicit, ok := clangEnumConstantValue(enumerator); ok {
+				parsed, err := strconv.ParseInt(explicit, 10, 64)
+				if err != nil {
+					return fmt.Errorf("C enum %q member %s has unsupported value %q: %w", node.Name, enumerator.Name, explicit, err)
+				}
+				value = parsed
+			}
+			if previous, exists := constants[enumerator.Name]; exists && previous != value {
+				return fmt.Errorf("C enum member %q has conflicting values %d and %d", enumerator.Name, previous, value)
+			}
+			constants[enumerator.Name] = value
+
+			if value == int64(^uint64(0)>>1) {
+				hasNextValue = false
+			} else {
+				nextValue = value + 1
+			}
+		}
+	}
+
+	for i := range node.Inner {
+		if err := collectEnumConstants(&node.Inner[i], constants); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func clangEnumConstantValue(node *clangASTNode) (string, bool) {
+	if len(node.Value) > 0 && string(node.Value) != "null" {
+		raw := strings.TrimSpace(string(node.Value))
+		if len(raw) > 0 && raw[0] == '"' {
+			var value string
+			if err := json.Unmarshal(node.Value, &value); err == nil {
+				return value, true
+			}
+			return "", false
+		}
+		return raw, true
+	}
+	for i := range node.Inner {
+		if value, ok := clangEnumConstantValue(&node.Inner[i]); ok {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 func collectTypedefs(node *clangASTNode, aliases map[string]string) {

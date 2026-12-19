@@ -1,40 +1,73 @@
 ---
 title: Infrared
-description: Luau API reference for Infrared's built-in libraries and language extensions.
+description: Learn the Luau runtime, built-in libraries, native imports, and language extensions.
 ---
 
-Welcome to the Infrared API reference. These guides are written from the Luau side: how to require a library, which functions it exposes, and how to use it in a script.
+import { InstallCommand } from '@/components/install-command';
+
+Infrared is a runtime for standalone Luau applications. You write Luau, then use the libraries in this guide to work with native C APIs, files, networking, audio, windows, graphics, and GPU resources.
+
+The examples in these guides use Luau syntax. Most library methods are available from a module returned by `require()`.
+
+## Install quickly
+
+Choose your operating system and copy the command into your terminal.
+
+<InstallCommand />
+
+## Start here
+
+<Card title="Install Infrared" description="Install a prebuilt runtime on your platform." href="/docs/install" />
+
+<Card title="Create a project" description="Set up infrared.toml, an entry script, and native dependencies." href="/docs/projects" />
+
+<Card title="Run and build applications" description="Learn the command line, bytecode compiler, bundles, and asset packaging." href="/docs/cli" />
+
+<Card title="Troubleshooting" description="Fix common installation, native build, FFI, and graphics issues." href="/docs/troubleshooting" />
+
+A minimal application looks like this:
+
+~~~lua
+print("Hello from Infrared")
+
+local fs = require("@infrared/fs")
+fs.writeFile("hello.txt", "Created by a Luau script")
+print(fs.readFile("hello.txt"))
+~~~
+
+Save it as `hello.luau`, then run:
+
+~~~sh
+infrared hello.luau
+~~~
 
 ## Built-in libraries
 
+Each module can be loaded with `require()`. Some modules need a matching native library or a bundled application. Check the platform notes on each page before depending on a feature.
+
 <Cards>
-  <Card title="FFI" description="Load native libraries and call their C functions from Luau." href="/docs/ffi" />
-  <Card title="File system" description="Read and write files, manage directories, and watch filesystem changes." href="/docs/fs" />
-  <Card title="Networking" description="Make HTTP requests and connect to WebSocket servers." href="/docs/net" />
+  <Card title="FFI" description="Load native libraries, call C functions, use pointers, structs, and callbacks." href="/docs/ffi" />
+  <Card title="File system" description="Read and write files, manage directories, and watch for changes." href="/docs/fs" />
+  <Card title="Networking" description="Send HTTP requests and connect to WebSocket servers." href="/docs/net" />
   <Card title="Audio" description="Load sounds and control playback with SDL3_mixer." href="/docs/audio" />
-  <Card title="Embedded files" description="Read files that were packaged with your application." href="/docs/embed" />
-  <Card title="Luau" description="Compile source and create a separate Luau VM from a script." href="/docs/luau" />
-  <Card title="Task Scheduler" description="Spawn, wait, defer, delay, and cancel cooperative Luau tasks." href="/docs/task" />
-  <Card title="SDL3" description="Create windows, draw with a renderer, and handle input." href="/docs/sdl3" />
-  <Card title="Skia" description="Draw shapes on a canvas and save PNG images." href="/docs/skia" />
-  <Card title="Vulkan" description="Discover GPUs, manage buffers, record commands, and submit work to queues." href="/docs/vulkan" />
+  <Card title="Embedded files" description="Read-only access to files packaged with an executable." href="/docs/embed" />
+  <Card title="Luau" description="Compile source and create a separate Luau VM." href="/docs/luau" />
+  <Card title="Task Scheduler" description="Spawn, wait, defer, delay, and cancel cooperative tasks." href="/docs/task" />
+  <Card title="SDL3" description="Create windows, render simple shapes, and handle input." href="/docs/sdl3" />
+  <Card title="Skia" description="Draw shapes, paths, images, gradients, and text on CPU-rasterized canvases." href="/docs/skia" />
+  <Card title="Vulkan" description="Discover GPUs, manage buffers, record commands, and submit work." href="/docs/vulkan" />
 </Cards>
-
-## Runtime and performance
-
-<Card title="Luau performance" description="Compiler optimization, sandboxed execution, and the current native-code-generation status." href="/docs/performance" />
 
 ## Language extensions
 
-Infrared also accepts a small set of additional Luau declarations for native interop.
+Infrared rewrites a small set of source-level Luau conveniences before compilation. They include interpolated strings, null coalescing, enum declarations, struct declarations, constructor shorthand, and native FFI imports.
 
-<Card title="Transpiler rules" description="Learn the FFI import syntax, struct declarations, field types, defaults, and constructor shorthand." href="/docs/transpiler" />
+<Card title="Transpiler rules" description="Syntax, supported types, examples, and limitations." href="/docs/transpiler" />
 
-Each library is available through Luau's require function. For example:
+## Runtime behavior
 
-~~~lua
-local fs = require("@infrared/fs")
-local sdl = require("@infrared/sdl")
-~~~
+Entry scripts and source modules use Luau compiler optimization level 2. Infrared runs scripts in a sandboxed Luau environment and provides a cooperative task scheduler. This does not compile Luau to native machine code.
 
-Some libraries depend on the host platform or on the way an application was launched. Their guides call out those differences next to the relevant API.
+<Card title="Performance" description="Compiler settings, sandbox behavior, and native code generation status." href="/docs/performance" />
+
+Read the [CLI guide](/docs/cli) for build modes and the [native import guide](/docs/projects) for C and C++ libraries.

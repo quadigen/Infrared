@@ -20,7 +20,6 @@ const (
 	maxWebSocketMessageBytes = 16 << 20
 )
 
-// Client exposes bounded HTTP requests and WebSocket connections to Luau.
 type Client struct {
 	httpClient *http.Client
 }
@@ -147,7 +146,6 @@ func (client *Client) Close() {
 	}
 }
 
-// WebSocket wraps a connection with bounded read/write operations.
 type WebSocket struct {
 	connection *websocket.Conn
 	closed     atomic.Bool

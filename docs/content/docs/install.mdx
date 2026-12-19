@@ -1,0 +1,114 @@
+---
+title: Install Infrared
+description: Install the prebuilt Luau runtime on Windows, Linux, macOS, or Android through Termux.
+---
+
+The Infrared installer downloads a release archive, checks its SHA-256 checksum, and installs the runtime for your user. You do not need Go to use a prebuilt release.
+
+## Windows
+
+Open PowerShell and run:
+
+~~~powershell
+irm https://raw.githubusercontent.com/quadigen/Infrared/main/install.ps1 | iex
+~~~
+
+The installer supports Windows x64 and ARM64. It downloads the release with PowerShell, verifies the SHA-256 checksum, and extracts the archive with the Windows `tar.exe` included on supported Windows 10 and 11 installations. It installs Infrared under:
+
+~~~text
+%LOCALAPPDATA%\Programs\Infrared
+~~~
+
+It also adds that directory to your user PATH. Open a new terminal after installation, then run:
+
+~~~powershell
+infrared.exe path\to\hello.luau
+~~~
+
+To install a specific release, pass its version to the script:
+
+~~~powershell
+$installer = Join-Path $env:TEMP "install-infrared.ps1"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/quadigen/Infrared/main/install.ps1" -OutFile $installer
+& $installer -Version "1.2.0"
+~~~
+
+Use the version published by the release page. The installer accepts either a version such as `1.2.0` or a tag such as `v1.2.0`.
+
+## Linux and macOS
+
+Run the installer with a POSIX-compatible shell:
+
+~~~sh
+curl -fsSL https://raw.githubusercontent.com/quadigen/Infrared/main/install.sh | sh
+~~~
+
+The installer also supports `wget` when `curl` is unavailable. It checks the downloaded archive against the release's `SHA256SUMS` file. The machine needs either `curl` or `wget`, plus `sha256sum` or `shasum` for checksum verification.
+
+Default install locations are:
+
+| Item | Location |
+| --- | --- |
+| Runtime files | `~/.local/lib/infrared` |
+| Launcher | `~/.local/bin/infrared` |
+
+The installer adds `~/.local/bin` to the startup file for Bash, Zsh, or Fish. Open a new terminal after installation if the command is not on your current PATH.
+
+To install a specific release, pass the version to the shell script:
+
+~~~sh
+curl -fsSL https://raw.githubusercontent.com/quadigen/Infrared/main/install.sh | sh -s -- 1.2.0
+~~~
+
+You can change the installation directories with environment variables:
+
+~~~sh
+INFRARED_INSTALL_DIR="$HOME/apps/infrared" \
+INFRARED_BIN_DIR="$HOME/.local/bin" \
+sh install.sh
+~~~
+
+The installer supports Linux x64 and ARM64, plus macOS x64 and ARM64.
+
+## Android with Termux
+
+Run the shell installer inside Termux on an ARM64 Android device:
+
+~~~sh
+curl -fsSL https://raw.githubusercontent.com/quadigen/Infrared/main/install.sh | sh
+~~~
+
+The installer detects Termux and installs under the active Termux prefix. It places the `infrared` command in `$PREFIX/bin`.
+
+Android support is not identical to desktop support. SDL3 windowing, SDL3_mixer audio, and the SkiaSharp backend are not available in the current Android runtime build. The libraries that do not depend on these backends can still be used when supported by the build.
+
+## Check the installation
+
+Create a file named `hello.luau`:
+
+~~~lua
+print("Hello from Infrared")
+~~~
+
+Run it:
+
+~~~sh
+infrared hello.luau
+~~~
+
+Infrared builds and launches an executable for the script. See the [CLI guide](/docs/cli) for bytecode compilation, explicit bundling, and the other command modes.
+
+## Build tools for native imports
+
+The prebuilt runtime does not require a compiler just to run Luau. Projects that use source-based C or C++ imports need additional tools on the build machine:
+
+| Tool | Purpose |
+| --- | --- |
+| Git | Clone native dependency repositories and submodules. |
+| CMake | Configure and build native shared libraries and generated header-only bridges. |
+| A C/C++ compiler | Compile the native dependency. |
+| Clang | Parse C headers for FFI declarations. |
+
+If you use a custom Clang installation or executable name, set `INFRARED_CLANG` to its path.
+
+See [Projects and native imports](/docs/projects) for native build settings and [FFI](/docs/ffi) for supported C declarations.

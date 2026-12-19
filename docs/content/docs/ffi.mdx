@@ -1,15 +1,19 @@
 ---
 title: FFI
-description: Luau API for loading native libraries, calling C functions, and working with native memory.
+description: Load native libraries, call C functions, use structs and callbacks, and manage native memory from Luau.
 ---
 
-Use the FFI library when a Luau script needs to call functions from a native C library.
+The `@infrared/ffi` module lets Luau call functions from native C libraries. It uses C declarations to understand function names, parameter types, return types, structs, typedefs, and enum constants.
+
+FFI is powerful, but it is not a safety layer around native code. An incorrect function declaration or invalid pointer can crash the process or corrupt memory.
+
+## Load a native library
 
 ~~~lua
 local ffi = require("@infrared/ffi")
 
 local libc = ffi.loadLib("libc.so.6", {
-    headers = {"string.h", "stdlib.h", "stdio.h"},
+    headers = {"string.h", "stdlib.h"},
 })
 
 print(libc.strlen("Hello from Infrared"))
@@ -18,40 +22,94 @@ print(libc.abs(-42))
 libc.close()
 ~~~
 
-The library name in this example is for Linux. Use the matching library name for your operating system.
+The library name in this example is Linux-specific. Use the matching shared library name for the operating system you run on.
 
-## loadLib
-
-~~~lua
-local library = ffi.loadLib(path, options)
-~~~
-
-Loads a native library and returns a table with its available functions and helper methods.
+`loadLib(path, options)` loads a shared library and returns a table containing its supported functions, constants, struct metadata, and helper methods.
 
 | Option | Type | Description |
 | --- | --- | --- |
-| headers | string array | Header files that declare the functions and types you want to use. |
-| headerSource | string | C declarations supplied directly as a string. |
-| includeDirs | string array | Additional directories used to find headers. |
-| defines | string array | Preprocessor definitions needed by the headers. |
-| rawCStringReturns | string array | Function names whose char pointer return values should stay as pointers instead of being copied into Luau strings. |
+| `headers` | String array | Header files that declare the functions and types. |
+| `headerSource` | String | C declarations supplied directly as a string. |
+| `includeDirs` | String array | Additional directories searched for headers. |
+| `defines` | String array | Preprocessor definitions passed to Clang. |
+| `rawCStringReturns` | String array | Function names whose `char *` return values should stay as native pointers. |
 
-A library table contains Name, Path, Loaded, FunctionCount, Functions, and Skipped. Bound functions are available directly on the table and under Functions.
+You must provide at least one header or `headerSource`. You can provide both.
 
 ~~~lua
-print(library.Name)
-print(library.FunctionCount)
-print(library.isLoaded())
+local mathlib = ffi.loadLib("libmathlib.so", {
+    headerSource = [[
+        double clamp_value(double value, double minimum, double maximum);
+    ]],
+})
 
-local result = library.some_function(10, 20)
-library.close()
+print(mathlib.clamp_value(12, 0, 10))
+mathlib.close()
 ~~~
 
-close releases the library. isLoaded reports whether it is still loaded. Skipped lists declarations that could not be exposed.
+## FFI module and library tables
 
-## C structs
+The FFI module also provides helpers for typed variadic arguments, reading strings, and releasing pointer handles:
 
-You can pass a Luau table to a native function when its C parameter is a supported struct. The table keys should match the C field names.
+| Function | Description |
+| --- | --- |
+| `loadLib(path, options)` | Loads a shared library from a file. |
+| `loadLinked(name, options)` | Loads declared functions from the native image embedded in a bundle. |
+| `int8(value)`, `uint8(value)` | Marks an integer argument as an 8-bit value. |
+| `int16(value)`, `uint16(value)` | Marks an integer argument as a 16-bit value. |
+| `int32(value)`, `uint32(value)` | Marks an integer argument as a 32-bit value. |
+| `int64(value)`, `uint64(value)` | Marks an integer argument as a 64-bit value. |
+| `float(value)`, `double(value)` | Marks a floating-point argument as a C float or double. |
+| `pointer(value)` | Marks a value as a native pointer argument. |
+| `toString(pointer)` | Reads a NUL-terminated C string. |
+| `releasePointer(pointer)` | Releases Infrared's handle for a pointer without freeing the native allocation. |
+| `readInt...()`, `readUint...()` | Read a signed or unsigned integer from native memory. |
+| `writeInt...()`, `writeUint...()` | Write a signed or unsigned integer to native memory. |
+
+The loaded table exposes metadata and every supported function declared by the headers.
+
+| Member | Description |
+| --- | --- |
+| `Name` | Logical name or path supplied to the loader. |
+| `Path` | Resolved shared library path. |
+| `Loaded` | True while the library handle is open. |
+| `FunctionCount` | Number of successfully bound functions. |
+| `Functions` | Table containing the bound functions. |
+| `EnumCount` | Number of parsed enum constants. |
+| `Constants` | Table of enum constants. |
+| `Skipped` | Declarations that could not be bound and the reason they were skipped. |
+| `structs` | Struct names and their parsed layout metadata. |
+| `close()` | Releases the shared library handle. |
+| `isLoaded()` | Returns whether the handle is still open. |
+| `readStruct(pointer, name)` | Reads a supported C struct from native memory. |
+| `writeStruct(pointer, name, values)` | Writes values into a supported C struct in native memory. |
+
+Functions are available directly as `library.functionName(...)` and through `library.Functions.functionName(...)`. Enum constants are available directly on the library table and inside `library.Constants`.
+
+A declaration can be parsed but skipped when Infrared cannot map its C ABI types to supported call types. Check `Skipped` when an expected function is missing.
+
+## C function types
+
+The FFI supports common C scalar types, including:
+
+| C type family | Examples |
+| --- | --- |
+| Boolean | `_Bool`, `bool` |
+| 8-bit integer | `char`, `signed char`, `unsigned char` |
+| 16-bit integer | `short`, `unsigned short` |
+| 32-bit integer | `int`, `unsigned int` |
+| 64-bit integer | `long long`, `unsigned long long`, platform `long` |
+| Floating point | `float`, `double` |
+| Pointers | `void *`, typed pointers, and `char *` |
+| Other declarations | Supported typedef aliases, enums, callbacks, and structs |
+
+On Linux x64, signed and unsigned 128-bit integers are also mapped. That ABI mapping is only verified for Linux x86-64.
+
+C enums use the C `int` ABI mapping. Typedef aliases are resolved before a parameter is bound.
+
+## Structs by value
+
+You can pass a Luau table to a native function when its C parameter is a supported struct. The table keys should match the field names.
 
 ~~~lua
 ffi import geometry from "libgeometry.so" {
@@ -65,21 +123,23 @@ ffi import geometry from "libgeometry.so" {
     ]]
 }
 
-local scaled = geometry.scale_point(
-    {x = 3, y = 4},
-    2
-)
-
+local scaled = geometry.scale_point({x = 3, y = 4}, 2)
 print(scaled.x, scaled.y)
 ~~~
 
-The library table also exposes a structs field with the discovered struct metadata.
+Structs returned by value are converted to Luau tables. The `structs` member exposes the discovered layouts.
 
-Use readStruct and writeStruct when a native function gives you a pointer to a struct:
+Struct layouts must match the natural C layout reported by Clang. Packed layouts and C bitfields are not supported.
+
+## Struct pointers
+
+A pointer to a struct is an opaque pointer value. Use `readStruct` and `writeStruct` when you know that the pointer refers to a supported struct layout:
 
 ~~~lua
 local statePointer = library.get_state()
 local state = library.readStruct(statePointer, "State")
+
+print(state.x, state.y)
 
 library.writeStruct(statePointer, "State", {
     x = 10,
@@ -87,26 +147,32 @@ library.writeStruct(statePointer, "State", {
 })
 ~~~
 
-Structs returned from native functions are ordinary Luau tables.
+A pointer is not a Luau table. It does not keep the native allocation alive, validate memory, or know how many bytes are safe to read.
 
-## Pointers and strings
+## Pointers and memory
 
-Native pointers are represented as opaque Luau values. Do not treat them as ordinary numbers.
+Native pointers are represented as opaque Luau values. They are not ordinary numbers.
 
 ~~~lua
 local ffi = require("@infrared/ffi")
-local memory = libc.malloc(32)
+local libc = ffi.loadLib("libc.so.6", {
+    headers = {"stdlib.h"},
+})
 
+local memory = libc.malloc(32)
 ffi.writeInt32(memory, 123)
 print(ffi.readInt32(memory))
 
 libc.free(memory)
 ffi.releasePointer(memory)
+libc.close()
 ~~~
 
-Always call the native library's matching deallocator before releasing the pointer handle. releasePointer releases the Luau-side handle; it does not free the native allocation.
+Call the matching native deallocator before releasing the Luau-side pointer handle. `releasePointer()` does not free native memory. It only releases Infrared's handle for the pointer.
 
-C strings are copied into Luau strings by default. For functions that return allocated strings, add the function name to rawCStringReturns so the returned value remains a pointer.
+## C strings
+
+C string returns are copied into Luau strings by default. For a function that returns an allocated string, configure it as a raw pointer so that you can release it with the library's allocator:
 
 ~~~lua
 local strings = ffi.loadLib("libc.so.6", {
@@ -122,35 +188,41 @@ ffi.releasePointer(textPointer)
 strings.close()
 ~~~
 
-toString reads a NUL-terminated string from a pointer.
+`ffi.toString(pointer)` reads a NUL-terminated string. It assumes the pointer refers to a valid, readable C string.
 
-## Reading and writing memory
+## Read and write native memory
 
-All read and write functions accept a pointer and an optional byte offset.
+Each memory helper accepts a pointer and an optional byte offset.
 
 | Function | Result |
 | --- | --- |
-| readInt8, readInt16, readInt32, readInt64 | Signed integer |
-| readUint8, readUint16, readUint32, readUint64 | Unsigned integer |
-| writeInt8, writeInt16, writeInt32, writeInt64 | Writes a signed integer |
-| writeUint8, writeUint16, writeUint32, writeUint64 | Writes an unsigned integer |
+| `readInt8`, `readInt16`, `readInt32`, `readInt64` | Read a signed integer. |
+| `readUint8`, `readUint16`, `readUint32`, `readUint64` | Read an unsigned integer. |
+| `writeInt8`, `writeInt16`, `writeInt32`, `writeInt64` | Write a signed integer. |
+| `writeUint8`, `writeUint16`, `writeUint32`, `writeUint64` | Write an unsigned integer. |
 
 ~~~lua
 local value = ffi.readInt32(memory, 4)
 ffi.writeInt32(memory, 900, 4)
 ~~~
 
-These functions access raw native memory. Only use pointers and offsets that the native API guarantees are valid.
+The offset is measured in bytes. Only access offsets and lengths that the native API guarantees are valid.
 
-## Explicit argument types
+## Variadic C functions
 
-C variadic functions do not describe the types of their extra arguments. Use the FFI constructors when you need to be explicit:
+C variadic functions do not describe the types of their extra arguments in the function declaration. Use an explicit constructor when you need to control the C type passed for an extra argument:
 
 ~~~lua
-libc.printf("%s %d %.1f\n", "value:", ffi.int32(42), 3.5)
+local ffi = require("@infrared/ffi")
+local libc = ffi.loadLib("libc.so.6", {
+    headers = {"stdio.h"},
+})
+
+libc.printf("%s %d %.1f\n", "value:", ffi.int32(42), ffi.double(3.5))
+libc.close()
 ~~~
 
-Available constructors are int8, uint8, int16, uint16, int32, uint32, int64, uint64, float, double, and pointer.
+Available constructors are `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float`, `double`, and `pointer`.
 
 ## Callbacks
 
@@ -175,8 +247,35 @@ libc.free(values)
 ffi.releasePointer(values)
 ~~~
 
-Callbacks must finish before the native function returns. Do not save a callback and invoke it later or call it from another thread.
+The supported use is a synchronous callback made while the native function is executing on the thread that owns the Luau VM. Do not store a callback and invoke it later, call it from another native thread, or invoke it after the VM has been closed. The FFI does not marshal callback execution onto the VM thread.
+
+## Load functions from a linked native image
+
+A normal `loadLib()` call opens a shared library from a file. For native object files linked into an Infrared bundle, use `loadLinked()` instead.
+
+~~~lua
+local ffi = require("@infrared/ffi")
+
+local native = ffi.loadLinked("math", {
+    headerSource = [[
+        int infrared_add(int left, int right);
+    ]]
+})
+
+assert(native.infrared_add(20, 22) == 42)
+native.close()
+~~~
+
+`loadLinked()` only works when the executable was bundled with a native archive created by `infrared --link-native` and passed to `infrared --bundle --native`. It resolves declared function names from that linked image. It does not load a shared library from disk.
+
+## Header parser and limitations
+
+Infrared uses Clang to parse C declarations. Install Clang and put it on PATH, or set `INFRARED_CLANG` to its executable path.
+
+The current FFI is a C ABI interface, not a general C++ reflection system. C++ classes, overloaded functions, templates, unions, bitfields, packed struct layouts, `long double`, complex types, and vector types are not supported. Functions that use unsupported parameter or return types are skipped. Inspect `Skipped` to see why a declaration could not be bound.
+
+Keep the headers and the loaded binary from the same library version. The FFI cannot verify that a function declaration actually matches the machine code in the shared library.
 
 ## Safety
 
-FFI calls execute native code in the application. An incorrect function declaration, invalid pointer, or mismatched library can crash the program or corrupt memory. Use declarations that match the library you load.
+FFI calls execute native code inside your application. An incorrect signature, wrong library version, invalid pointer, incorrect offset, or mismatched memory deallocator can crash the program or corrupt memory. Only pass values and pointers that follow the native library's documented API.

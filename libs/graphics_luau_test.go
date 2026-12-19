@@ -25,6 +25,12 @@ func TestSkiaCanvasUserdataFromLuau(t *testing.T) {
 	if err := processor.RegisterUserdata[*SkiaCanvas](registry, runtime, "SkiaCanvas"); err != nil {
 		t.Fatal(err)
 	}
+	if err := processor.RegisterUserdata[*SkiaImage](registry, runtime, "SkiaImage"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*SkiaPath](registry, runtime, "SkiaPath"); err != nil {
+		t.Fatal(err)
+	}
 	if err := registry.Register("@infrared/skia", &Skia{}); err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +39,7 @@ func TestSkiaCanvasUserdataFromLuau(t *testing.T) {
 	}
 
 	outputPath := filepath.Join(t.TempDir(), "from-luau.png")
+	targetPath := filepath.Join(t.TempDir(), "from-luau-target.png")
 	script := fmt.Sprintf(`
 local skia = require("@infrared/skia")
 local canvas = skia.newCanvas(40, 30)
@@ -40,12 +47,49 @@ local canvas = skia.newCanvas(40, 30)
 assert(canvas:width() == 40)
 assert(canvas:height() == 30)
 canvas:clear(20, 22, 28, 255)
-canvas:drawRect(5, 5, 15, 12, 240, 80, 90, 255)
-canvas:drawCircle(28, 15, 5, 80, 180, 240, 255)
+
+local path = skia.newPath()
+path:moveTo(4, 4)
+path:lineTo(35, 4)
+path:lineTo(20, 26)
+path:close()
+assert(path:pointCount() == 3)
+assert(path:contains(20, 10))
+canvas:drawPath(path, 240, 80, 90, 255)
+canvas:drawRectStroke(1, 1, 38, 28, 1, 255, 255, 255, 255)
+canvas:drawCircleStroke(20, 15, 7, 2, 80, 180, 240, 255)
+canvas:drawLineWidth(0, 0, 39, 29, 1, 255, 220, 80, 255)
+canvas:drawLinearGradientRect(0, 20, 40, 10, 0, 20, 40, 20,
+    10, 20, 30, 255, 80, 120, 200, 255)
+canvas:drawTextSize("Skia", 2, 15, 12, 255, 255, 255, 255)
+assert(canvas:measureText("Skia", 12) > 0)
+
+canvas:save()
+canvas:translate(1, 1)
+canvas:rotate(1)
+canvas:restore()
+assert(canvas:saveCount() == 1)
 canvas:savePNG(%q)
+
+local image = skia.loadImage(%q)
+assert(image:width() == 40)
+assert(image:height() == 30)
+
+local target = skia.newCanvas(80, 60)
+target:clipRoundedRect(0, 0, 80, 60, 8)
+target:drawImage(image, 0, 0)
+target:drawImageRect(image, 0, 0, 40, 30, 20, 10, 50, 40)
+target:drawShadowRoundedRect(8, 8, 24, 14, 4, 1, 2, 3, 0, 0, 0, 120)
+target:savePNG(%q)
+
+image:release()
+path:release()
 canvas:release()
+target:release()
+assert(image:isReleased())
+assert(path:isReleased())
 assert(canvas:isReleased())
-`, outputPath)
+`, outputPath, outputPath, targetPath)
 	if err := runtime.Do(script); err != nil {
 		t.Fatal(err)
 	}
@@ -60,5 +104,17 @@ assert(canvas:isReleased())
 	}
 	if config.Width != 40 || config.Height != 30 {
 		t.Fatalf("PNG dimensions = %dx%d, want 40x30", config.Width, config.Height)
+	}
+
+	targetData, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetConfig, err := png.DecodeConfig(bytes.NewReader(targetData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targetConfig.Width != 80 || targetConfig.Height != 60 {
+		t.Fatalf("target PNG dimensions = %dx%d, want 80x60", targetConfig.Width, targetConfig.Height)
 	}
 }

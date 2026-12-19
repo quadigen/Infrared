@@ -1,0 +1,267 @@
+---
+title: Projects and native imports
+description: Create Infrared projects, configure native C and C++ dependencies, compile header-only libraries, and manage Luau packages.
+---
+
+Infrared uses a project manifest named `infrared.toml`. It stores the entry script, build defaults, and native dependencies.
+
+Create a project:
+
+~~~sh
+infrared init
+~~~
+
+This creates:
+
+~~~text
+my-project/
+  infrared.toml
+  ember.toml
+  .gitignore
+  src/
+    main.luau
+~~~
+
+The project can import a native C or C++ library directly from Luau. Infrared builds the dependency before compiling the script and replaces the build-time `import()` declaration with an FFI library load.
+
+## Import a CMake project
+
+Use a local variable assigned from `import()`:
+
+~~~lua
+local raylib = import("github.com/raysan5/raylib#6.2", {
+    cmake_args = {
+        "-DBUILD_EXAMPLES=OFF",
+    },
+    library = "raylib",
+    build_target = "raylib",
+    headers = {"raylib.h"},
+    include_dirs = {"src"},
+})
+
+raylib.InitWindow(960, 540, "Infrared")
+raylib.SetTargetFPS(60)
+
+while not raylib.WindowShouldClose() do
+    raylib.BeginDrawing()
+    raylib.ClearBackground({r = 25, g = 28, b = 36, a = 255})
+    raylib.DrawText("Hello from Infrared", 30, 30, 24, {r = 240, g = 240, b = 245, a = 255})
+    raylib.EndDrawing()
+end
+
+raylib.CloseWindow()
+raylib.close()
+~~~
+
+The C declarations are parsed from the selected headers. The value returned by `import()` exposes supported functions and metadata from that native library.
+
+The source can be:
+
+- A Git URL such as `https://github.com/raysan5/raylib`.
+- A short GitHub source such as `github.com/raysan5/raylib`.
+- A local directory containing a CMake project.
+
+For Git sources, you can pin a branch or tag through `ref` in the manifest. Infrared performs a shallow clone and initializes Git submodules.
+
+## Import a header-only library
+
+Many C libraries consist of one or more headers. Their implementation is compiled by defining a macro before including the header. Nuklear, stb libraries, and similar libraries use this pattern.
+
+Set `header_only = true` and tell Infrared which header contains the implementation:
+
+~~~lua
+local image = import("github.com/nothings/stb", {
+    header_only = true,
+    headers = {"stb_image.h"},
+    include_dirs = {"."},
+    defines = {"STB_IMAGE_IMPLEMENTATION"},
+})
+~~~
+
+Infrared generates a small C translation unit that defines the requested macros and includes the selected headers. It builds this generated file as a shared library. It does not run the dependency repository's own CMake targets. This is useful when the repository's default CMake build also compiles demos, examples, or tests that you do not need.
+
+The same option works for multiple headers and implementation macros:
+
+~~~lua
+local stb = import("github.com/nothings/stb", {
+    header_only = true,
+    headers = {"stb_image.h", "stb_image_write.h"},
+    include_dirs = {"."},
+    defines = {
+        "STB_IMAGE_IMPLEMENTATION",
+        "STB_IMAGE_WRITE_IMPLEMENTATION",
+    },
+})
+~~~
+
+Each implementation macro should be defined exactly once in the generated implementation unit. Do not define an implementation macro in a header that is also included by another translation unit in the same native library.
+
+### Choose C or C++
+
+The generated source defaults to C. Infrared selects C++ automatically when one of the listed headers ends in `.hpp`, `.hh`, or `.hxx`. You can set the language explicitly:
+
+~~~lua
+local library = import("github.com/example/cpp-library", {
+    header_only = true,
+    language = "c++",
+    headers = {"library.hpp"},
+    include_dirs = {"include"},
+    defines = {"LIBRARY_IMPLEMENTATION"},
+})
+~~~
+
+The generated implementation can be compiled as C or C++, but the FFI declaration parser reads C-compatible declarations. C++ classes, templates, overloaded functions, and C++ name mangling are not exposed as a C API. Use a C-compatible header or provide an `extern "C"` wrapper for functions you want Luau to call.
+
+## Link an imported native dependency
+
+A generated header-only library can link against another native import. Import the dependency first, then refer to its local alias with `link_libraries`. This option configures the generated header-only bridge. Normal CMake projects should express their link dependencies in their own CMake configuration.
+
+~~~lua
+local raylib = import("github.com/raysan5/raylib#6.2", {
+    library = "raylib",
+    build_target = "raylib",
+    headers = {"raylib.h"},
+    include_dirs = {"src"},
+})
+
+local nk = import("github.com/RobLoach/raylib-nuklear", {
+    header_only = true,
+    headers = {"raylib-nuklear.h"},
+    include_dirs = {"include", "vendor/nuklear"},
+    defines = {"RAYLIB_NUKLEAR_IMPLEMENTATION"},
+    link_libraries = {"raylib", "m"},
+})
+~~~
+
+When an alias is used, Infrared links the staged library and adds its include directories to the generated build. System linker names and explicit library paths can also be listed. In the example, `m` is the Linux math library. Replace it with the appropriate system library name on platforms that use a different linker convention.
+
+Import dependencies in build order. If `nk` links to `raylib`, `raylib` must appear first in the source imports or be built earlier in the project configuration. Infrared stages the runtime library names needed by the generated bridge and includes them in executable bundles.
+
+## Configure dependencies in infrared.toml
+
+For repeatable builds, put dependency configuration in the manifest:
+
+~~~toml
+[project]
+name = "my-app"
+entry = "src/main.luau"
+
+[build]
+build_type = "Release"
+cmake = "cmake"
+git = "git"
+cmake_args = []
+
+[native.dependencies.raylib]
+source = "https://github.com/raysan5/raylib"
+ref = "6.2"
+library = "raylib"
+build_target = "raylib"
+headers = ["raylib.h"]
+include_dirs = ["src"]
+cmake_args = ["-DBUILD_EXAMPLES=OFF"]
+
+[native.dependencies.nuklear]
+source = "https://github.com/RobLoach/raylib-nuklear"
+header_only = true
+language = "c"
+headers = ["raylib-nuklear.h"]
+include_dirs = ["include", "vendor/nuklear"]
+defines = ["RAYLIB_NUKLEAR_IMPLEMENTATION"]
+link_libraries = ["raylib", "m"]
+~~~
+
+Then keep the imports in Luau short:
+
+~~~lua
+local raylib = import("https://github.com/raysan5/raylib")
+local nk = import("https://github.com/RobLoach/raylib-nuklear")
+~~~
+
+### Manifest fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `source` | String | Local source directory or Git repository URL. |
+| `ref` | String | Optional Git branch or tag to check out. |
+| `library` | String | Shared library name to select from a CMake build. |
+| `binary` | String | Path to a prebuilt native binary. Relative paths are resolved from the dependency source directory. Use this when the dependency does not need to be built from CMake source. |
+| `build_target` | String | Optional CMake build target. |
+| `header_only` | Boolean | Build a generated implementation file from headers instead of building the dependency's CMake targets. |
+| `language` | String | Header-only implementation language: `c` or `c++`. |
+| `headers` | String array | Headers to include and parse. When omitted, Infrared attempts to discover headers in the dependency source and include directories. |
+| `include_dirs` | String array | Include directories, relative to the dependency source unless absolute. |
+| `defines` | String array | Preprocessor definitions, with optional `=value`. |
+| `link_libraries` | String array | Native import aliases, linker names, or library paths used by a header-only bridge. |
+| `cmake_args` | String array | Extra arguments passed to CMake. |
+
+The same options can be passed inline to `import()`. Supplied inline values override corresponding manifest fields. Setting `header_only = true` inline enables header-only compilation. To use a normal CMake build, remove `header_only` from the manifest. The short form with an array of strings is still supported as a CMake argument list:
+
+~~~lua
+local cmake_arguments = {
+    "-DSDL_SHARED=ON",
+    "-DSDL_STATIC=OFF",
+}
+local sdl3 = import("github.com/libsdl-org/SDL", cmake_arguments)
+~~~
+
+The option names accepted in the inline table are `cmake_args`, `headers`, `include_dirs`, `defines`, `library`, `build_target`, `header_only`, `language`, and `link_libraries`.
+
+## How native builds work
+
+1. Infrared scans project Luau source files for `import()` declarations.
+2. It resolves each dependency from its manifest entry or inline options.
+3. Git dependencies are cloned into the project cache. Local paths are used directly.
+4. CMake projects are configured and built as shared libraries. Header-only imports generate a small CMake project around a C or C++ implementation file.
+5. Headers, include paths, definitions, and dependency links are passed to the native build and to the FFI header parser.
+6. The shared library is staged in `.infrared/native`.
+7. Infrared rewrites the source import to an FFI import that loads the staged library.
+
+The build cache is stored in `.infrared/cache/native`. It is keyed by the source, reference, target platform, build options, headers, include directories, definitions, and linked libraries. Remove the relevant cache directory when you need to force a clean build.
+
+CMake, Git, a C or C++ compiler, and Clang are needed for source-based native imports. `INFRARED_CLANG` can point the header parser at a custom Clang executable. Native libraries must be built for the target operating system and architecture. Infrared does not automatically cross-compile dependencies.
+
+CMake projects need to produce a shared library. Use `library` to choose the output and `build_target` to choose the CMake target. If `library` is omitted, Infrared attempts to discover a shared library from the build output. If a project only publishes prebuilt binaries, configure `binary` in the manifest.
+
+## Ember package manager
+
+Infrared uses [Ember](https://github.com/ember-luau/ember) for Luau packages. It does not use Ember to build native C or C++ imports.
+
+Install Ember's `embr` command and add it to PATH. Infrared forwards package commands:
+
+~~~sh
+infrared install
+infrared add package-name
+infrared remove package-name
+infrared update
+infrared list
+infrared tree
+infrared search package-name
+infrared info package-name
+~~~
+
+The generated `ember.toml` uses Ember's portable Luau environment. Ember installs packages into the project package directory and maintains the `.luaurc` alias:
+
+~~~lua
+local package = require("@packages/package-name")
+~~~
+
+Infrared installs declared Ember dependencies before preparing a project. Luau source modules are included in exported applications. The package directory is ignored by the generated Git configuration because Ember can restore it from the manifest and lockfile.
+
+## Runtime metadata
+
+Infrared provides frozen, read-only globals named `_RUNTIME` and `_LUAU`:
+
+~~~lua
+print(_RUNTIME.name)
+print(_RUNTIME.version.display)
+print(_RUNTIME.extra.os)
+print(_RUNTIME.extra.architecture)
+print(_LUAU.version.display)
+~~~
+
+`_RUNTIME.version.display` is always available. For a valid semantic version, `_RUNTIME.version.semantic` also contains `major`, `minor`, and `patch`, with optional `prerelease` and `build` fields.
+
+When the runtime is built with `INFRARED_COMMIT`, the version table includes a `git` table with `commit` and, when provided, `branch` and `url`.
+
+`_RUNTIME.extra` contains the host `os`, `architecture`, Go version, and feature flags for CMake and native FFI. `_LUAU` contains the embedded Luau version and its project URL.

@@ -1,42 +1,60 @@
 ---
 title: Embedded files
-description: Read-only access to files packaged with an Infrared application.
+description: Read-only access to files packaged with an Infrared executable.
 ---
 
-The @infrared/embed library is available when an application is launched as a bundled executable. It gives Luau scripts read-only access to the files packaged with that application.
+Use `@infrared/embed` to read assets packaged inside a bundled application. The embedded filesystem is read-only.
+
+## Read an embedded file
 
 ~~~lua
 local embedded = require("@infrared/embed")
 
-local message = embedded.readText("message.txt")
+local message = embedded.readText("text/message.txt")
 print(message)
 
 if embedded.exists("textures/icon.png") then
     local imageBytes = embedded.readFile("textures/icon.png")
+    print("Loaded", #imageBytes, "bytes")
 end
 ~~~
 
-## Functions
-
 | Function | Description |
 | --- | --- |
-| readFile(path) | Returns the file's raw bytes as a Luau string. |
-| readText(path) | Reads a file as text. |
-| exists(path) | Checks whether a file or directory exists. |
-| listDir(path) | Returns the names of entries in a directory. Use "." for the root. |
+| `readFile(path)` | Returns the file's raw bytes as a Luau string. |
+| `readText(path)` | Reads a file as text. |
+| `exists(path)` | Checks whether a file or directory exists. |
+| `listDir(path)` | Returns the names of entries in a directory. |
 
-All paths are relative to the embedded file root. The library is read-only; use @infrared/fs when you need to create or change files on disk.
+Paths are relative to the embedded file root. Use `.` to list the root directory. Paths cannot escape the embedded root.
 
-## List packaged files
+## Include files in a bundle
+
+Pass an asset directory to `infrared --bundle`:
+
+~~~sh
+infrared --bundle src/main.luau dist/MyApp assets
+~~~
+
+For example, if the `assets` directory contains:
+
+~~~text
+assets/
+  text/
+    message.txt
+  textures/
+    icon.png
+~~~
+
+The script can read the files using paths relative to that directory:
 
 ~~~lua
 local embedded = require("@infrared/embed")
 
-for _, name in embedded.listDir(".") do
-    print(name)
-end
-
-local config = embedded.readText("config/settings.json")
+print(embedded.readText("text/message.txt"))
+local iconBytes = embedded.readFile("textures/icon.png")
 ~~~
 
-The module is only available when the running application has embedded files. A normal runtime session without a bundled file set cannot read packaged assets.
+The embedded file system is available when the application runs as a bundled executable containing its asset archive. A normal runtime session without embedded assets cannot read packaged files.
+
+Use `@infrared/fs` when you need to create, update, or delete files on the host machine.

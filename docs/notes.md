@@ -1,0 +1,1 @@
+Write docs in a humanly way, always act like a Luau developer wanting to learn Infrared, and always put luau examples, Document everything, Do not put em dashes at all

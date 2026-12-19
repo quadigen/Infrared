@@ -28,6 +28,12 @@ func TestGraphicsModulesRegisterWithProcessor(t *testing.T) {
 	if err := processor.RegisterUserdata[*SkiaCanvas](registry, runtime, "SkiaCanvas"); err != nil {
 		t.Fatal(err)
 	}
+	if err := processor.RegisterUserdata[*SkiaImage](registry, runtime, "SkiaImage"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*SkiaPath](registry, runtime, "SkiaPath"); err != nil {
+		t.Fatal(err)
+	}
 	if err := processor.RegisterUserdata[*VulkanInstance](registry, runtime, "VulkanInstance"); err != nil {
 		t.Fatal(err)
 	}

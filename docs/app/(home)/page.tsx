@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { InstallCommand } from '@/components/install-command';
 
 const logoURL =
   'https://github.com/user-attachments/assets/ab316a38-d654-4f8d-9bbc-73e657e57cb3';
@@ -13,6 +14,21 @@ const libraries = [
     name: 'File system',
     path: '/docs/fs',
     summary: 'Work with files and directories.',
+  },
+  {
+    name: 'Networking',
+    path: '/docs/net',
+    summary: 'Send HTTP requests and use WebSocket clients.',
+  },
+  {
+    name: 'Audio',
+    path: '/docs/audio',
+    summary: 'Load sounds and control playback.',
+  },
+  {
+    name: 'Task Scheduler',
+    path: '/docs/task',
+    summary: 'Schedule cooperative Luau coroutines.',
   },
   {
     name: 'Embedded files',
@@ -37,7 +53,7 @@ const libraries = [
   {
     name: 'Vulkan',
     path: '/docs/vulkan',
-    summary: 'Initialize the system Vulkan loader.',
+    summary: 'Discover GPUs, manage buffers, and submit commands.',
   },
 ];
 
@@ -92,7 +108,11 @@ export default function HomePage() {
             </a>
           </div>
 
-          <div className="mt-12 rounded-xl border bg-card/80 px-5 py-4 text-left shadow-sm">
+          <div className="mt-10 flex w-full justify-center">
+            <InstallCommand />
+          </div>
+
+          <div className="mt-6 rounded-xl border bg-card/80 px-5 py-4 text-left shadow-sm">
             <p className="mb-2 text-xs font-medium text-muted-foreground">
               One way to get started
             </p>
@@ -130,6 +150,37 @@ export default function HomePage() {
               </div>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 {library.summary}
+              </p>
+            </Link>
+          ))}
+        </div>
+
+        <div className="mt-12 grid gap-3 sm:grid-cols-3">
+          {[
+            {
+              name: 'Install Infrared',
+              path: '/docs/install',
+              summary: 'Set up the runtime on your operating system.',
+            },
+            {
+              name: 'Projects and native imports',
+              path: '/docs/projects',
+              summary: 'Configure native C and C++ dependencies.',
+            },
+            {
+              name: 'Command line',
+              path: '/docs/cli',
+              summary: 'Run scripts, compile bytecode, and bundle apps.',
+            },
+          ].map((item) => (
+            <Link
+              key={item.path}
+              href={item.path}
+              className="rounded-xl border p-5 transition-colors hover:border-primary/50 hover:bg-muted/40"
+            >
+              <h3 className="font-semibold">{item.name}</h3>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                {item.summary}
               </p>
             </Link>
           ))}

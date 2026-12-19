@@ -73,9 +73,18 @@ func resolveLibraryCType(original string, aliases map[string]string, structs map
 
 	if strings.Contains(name, "*") {
 		base := strings.TrimSpace(strings.SplitN(name, "*", 2)[0])
-		pointee, err := resolveLibraryCType(base, aliases, structs, false)
-		if err != nil {
+		var pointee cType
+		if isStructPointee(base, aliases, structs) {
+			// Struct pointers are opaque at the ABI boundary. Resolving their
+			// complete layout here recursively follows self-referential fields
+			// (for example, linked-list nodes) until the Go stack overflows.
 			pointee = cType{name: base, descriptor: types.PointerTypeDescriptor, kind: cPointer}
+		} else {
+			var err error
+			pointee, err = resolveLibraryCType(base, aliases, structs, false)
+			if err != nil {
+				pointee = cType{name: base, descriptor: types.PointerTypeDescriptor, kind: cPointer}
+			}
 		}
 		if base == "char" && strings.Count(name, "*") == 1 {
 			return cType{name: original, descriptor: types.PointerTypeDescriptor, kind: cCString, pointee: &pointee}, nil
@@ -205,6 +214,25 @@ func splitCParameters(value string) []string {
 		}
 	}
 	return append(result, strings.TrimSpace(value[start:]))
+}
+
+func isStructPointee(name string, aliases map[string]string, structs map[string]*clangStruct) bool {
+	name = cleanCTypeName(strings.TrimSpace(name))
+	for depth := 0; depth < 24; depth++ {
+		target, ok := aliases[name]
+		if !ok {
+			break
+		}
+		next := cleanCTypeName(strings.TrimSpace(target))
+		if next == "" || next == name {
+			break
+		}
+		name = next
+	}
+	if strings.HasPrefix(name, "struct ") {
+		return true
+	}
+	return structs != nil && structs["struct "+name] != nil
 }
 
 func resolveStructCType(original string, record *clangStruct, aliases map[string]string, structs map[string]*clangStruct) (cType, error) {

@@ -34,6 +34,18 @@ typedef struct TaggedPoint {
     char name[12];
 } TaggedPoint;
 
+enum KeyboardKey {
+    KEY_NULL = 0,
+    KEY_LEFT = 263,
+    KEY_RIGHT = 262,
+    KEY_NEXT
+};
+
+enum CameraProjection {
+    CAMERA_PERSPECTIVE = 0,
+    CAMERA_ORTHOGRAPHIC
+};
+
 typedef int (*BinaryCallback)(int, int);
 typedef int (*CompareCallback)(const void *, const void *);
 
@@ -45,6 +57,7 @@ int call_binary(int a, int b, BinaryCallback callback);
 int *create_values(void);
 void sort_values(int *values, size_t count, CompareCallback callback);
 void free_values(int *values);
+int echo_enum(int value);
 __int128 add128(__int128 a, __int128 b);
 `
 
@@ -93,6 +106,10 @@ void free_values(int *values) {
     free(values);
 }
 
+int echo_enum(int value) {
+    return value;
+}
+
 __int128 add128(__int128 a, __int128 b) {
     return a + b;
 }
@@ -137,6 +154,15 @@ local native = ffi.loadLib(%q, {
 })
 
 assert(native.structs.Point.size == 16)
+assert(native.KEY_NULL == 0)
+assert(native.KEY_LEFT == 263)
+assert(native.KEY_RIGHT == 262)
+assert(native.KEY_NEXT == 263)
+assert(native.CAMERA_PERSPECTIVE == 0)
+assert(native.CAMERA_ORTHOGRAPHIC == 1)
+assert(native.Constants.KEY_LEFT == native.KEY_LEFT)
+assert(native.EnumCount >= 6)
+assert(native.echo_enum(native.KEY_LEFT) == 263)
 
 local point = native.make_point(10, 2.5)
 assert(point.x == 10 and math.abs(point.y - 2.5) < 0.0001)

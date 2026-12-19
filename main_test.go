@@ -141,8 +141,10 @@ func TestBundledNativeObjectCanBeLoadedFromLuau(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := "local ffi = require(\"@infrared/ffi\")\n" +
-		"local native = ffi.loadLinked(\"native\", { headerSource = \"long infrared_add(long a, long b);\" })\n" +
-		"assert(native.infrared_add(19, 23) == 42)"
+		"local native = ffi.loadLinked(\"native\", { headerSource = \"enum NativeStatus { NATIVE_READY = 41, NATIVE_DONE }; long infrared_add(long a, long b);\" })\n" +
+		"assert(native.infrared_add(19, 23) == 42)\n" +
+		"assert(native.NATIVE_READY == 41 and native.NATIVE_DONE == 42)\n" +
+		"assert(native.Constants.NATIVE_READY == 41)"
 	if err := runtime.Do(script); err != nil {
 		t.Fatal(err)
 	}

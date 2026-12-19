@@ -1,0 +1,263 @@
+---
+title: Troubleshooting
+description: Diagnose installation, native build, FFI, graphics, and bundled application problems.
+---
+
+This page covers common problems when installing Infrared, building native dependencies, loading C functions, and exporting applications.
+
+## The `infrared` command is not found
+
+Open a new terminal after installation so it can reload your user PATH. On Linux and macOS, the default launcher is installed in `~/.local/bin`. On Windows, the runtime is installed in `%LOCALAPPDATA%\Programs\Infrared`.
+
+Check whether the install directory is on PATH:
+
+~~~powershell
+Get-Command infrared.exe
+$env:Path -split ';'
+~~~
+
+~~~sh
+command -v infrared
+printf '%s\n' "$PATH"
+~~~
+
+You can also run the executable using its full path. See [Install Infrared](/docs/install) for the platform-specific locations.
+
+## Native imports fail before compilation
+
+Source-based native imports need Git, CMake, a C or C++ compiler, and Clang. Check that each command is available:
+
+~~~sh
+git --version
+cmake --version
+cc --version
+clang --version
+~~~
+
+On Windows, use the compiler environment expected by your CMake installation, such as Visual Studio Build Tools or MinGW. The selected compiler must match the target architecture.
+
+When Clang is installed under a different name or path, set `INFRARED_CLANG` to the executable:
+
+~~~powershell
+$env:INFRARED_CLANG = "C:\Program Files\LLVM\bin\clang.exe"
+~~~
+
+~~~sh
+export INFRARED_CLANG="/usr/bin/clang"
+~~~
+
+The same setting is used by the FFI header parser at runtime.
+
+## CMake cannot find a library
+
+A normal native import expects a CMake project that produces a shared library. Confirm that the repository actually builds a shared target.
+
+Set `library` to the produced library name and `build_target` to the CMake target:
+
+~~~lua
+local library = import("github.com/example/native-library", {
+    library = "native",
+    build_target = "native",
+    headers = {"native.h"},
+    include_dirs = {"include"},
+})
+~~~
+
+The `library` and `build_target` values are not necessarily the same. A CMake project may create several targets, including examples, tests, static libraries, and shared libraries.
+
+Pass the project's options through `cmake_args`. Disable unnecessary tests and examples when the project provides those options.
+
+## A repository builds demos or tests that fail
+
+Some repositories build example executables by default. Infrared's normal CMake mode invokes the configured build, so unrelated demo or test targets can fail the import.
+
+Use `header_only = true` for a library whose implementation is supplied by header macros. Infrared then builds only its generated implementation translation unit and does not run the repository's own target list.
+
+~~~lua
+local image = import("github.com/nothings/stb", {
+    header_only = true,
+    headers = {"stb_image.h"},
+    include_dirs = {"."},
+    defines = {"STB_IMAGE_IMPLEMENTATION"},
+})
+~~~
+
+This is not a general replacement for building a multi-source library. Header-only mode compiles the headers you specify. Use a normal CMake build for libraries whose implementation is spread across source files.
+
+See [Projects and native imports](/docs/projects) for details.
+
+## Header file not found
+
+Check these settings in the import:
+
+- `headers` must contain the include path expected by the source, such as `raylib-nuklear.h`.
+- `include_dirs` must point to the directory containing that header or its parent include dependencies.
+- Submodule headers must exist in the cloned source. Infrared clones Git submodules when it checks out a repository.
+
+Use a source-relative include directory:
+
+~~~lua
+local bridge = import("github.com/example/bridge", {
+    header_only = true,
+    headers = {"bridge.h"},
+    include_dirs = {"include", "vendor/library/include"},
+    defines = {"BRIDGE_IMPLEMENTATION"},
+})
+~~~
+
+For a header that includes another imported library's header, list that library alias in `link_libraries`. Infrared also adds the linked dependency's include directories to the generated bridge.
+
+## Clang cannot parse the headers
+
+The FFI parser runs Clang in C mode. A C++ header that depends on classes, templates, namespaces, or C++-only syntax may not parse as a C header. Compile the implementation in C++ mode when required, then expose a C-compatible interface for functions Luau needs to call.
+
+~~~cpp
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+int library_add(int left, int right);
+
+#ifdef __cplusplus
+}
+#endif
+~~~
+
+Do not expect the FFI layer to expose C++ classes, templates, overloaded functions, or C++ member functions. Use a C ABI wrapper.
+
+## A native function is missing from the FFI table
+
+The header parser may have read the declaration but could not bind the function's ABI types. Inspect the `Skipped` array:
+
+~~~lua
+local ffi = require("@infrared/ffi")
+local native = ffi.loadLib("libnative.so", {
+    headers = {"native.h"},
+})
+
+print(native.FunctionCount)
+for _, reason in native.Skipped do
+    warn(reason)
+end
+~~~
+
+Also check that:
+
+- The function is exported from the shared library.
+- The loaded binary and headers belong to the same version.
+- The C declaration matches the actual function signature.
+- The function does not use an unsupported ABI type.
+- A C++ implementation exports the function with a C ABI, rather than a mangled C++ symbol.
+
+The FFI cannot infer a correct declaration from a machine-code symbol. It relies on the declarations you provide.
+
+## The FFI reports that no supported functions were found
+
+The library may not export the functions declared by its headers. This often happens with headers that only declare macros, types, or `static inline` functions. The FFI loader resolves exported function symbols from the shared library.
+
+For a header-only library, check that its implementation macro produces externally visible function definitions. A macro definition alone does not guarantee an exported symbol.
+
+## A loaded function crashes the application
+
+A native call can crash the whole process. Verify the declaration against the exact library version:
+
+- Check argument count and order.
+- Check integer width, signedness, and floating-point types.
+- Check pointer and string ownership.
+- Check struct field order, field types, alignment, and size.
+- Check that callbacks are compatible with the C function pointer signature.
+- Check that memory is freed with the matching native deallocator.
+
+Never pass a freed pointer or read beyond the allocation. `ffi.releasePointer()` releases Infrared's pointer handle. It does not free the native allocation.
+
+See [FFI](/docs/ffi) for ABI support and pointer rules.
+
+## The application cannot find a shared library at runtime
+
+A native library can depend on other shared libraries. Building the top-level library does not guarantee that all its dependencies are installed on the target machine.
+
+When a generated header-only bridge uses another Infrared native import, link the dependency by alias:
+
+~~~lua
+local raylib = import("github.com/raysan5/raylib#6.2", {
+    library = "raylib",
+    build_target = "raylib",
+    headers = {"raylib.h"},
+    include_dirs = {"src"},
+})
+
+local bridge = import("github.com/RobLoach/raylib-nuklear", {
+    header_only = true,
+    headers = {"raylib-nuklear.h"},
+    include_dirs = {"include", "vendor/nuklear"},
+    defines = {"RAYLIB_NUKLEAR_IMPLEMENTATION"},
+    link_libraries = {"raylib", "m"},
+})
+~~~
+
+Infrared stages imported native libraries and the runtime names that the loader expects. Dependencies that are not imported or included by the operating system still need to be present on the target system.
+
+When packaging, use `infrared --bundle` or the normal `infrared <script>` command. They include the native libraries built for the project. A raw `.luauc` bytecode file does not contain those native binaries.
+
+## Rebuild a native dependency
+
+Native build artifacts are cached inside the project:
+
+~~~text
+.infrared/
+  cache/
+    native/
+  native/
+~~~
+
+The cache is keyed by the dependency source, ref, platform, and build options. If you changed source files outside those inputs or need to force a clean build, remove the relevant dependency cache directory under `.infrared/cache/native`, then run the project again.
+
+The staged libraries under `.infrared/native` are generated output too. They are rebuilt as part of project preparation.
+
+## SDL window does not open
+
+SDL3 requires a supported desktop session and a working SDL3 shared library. Check that you are running on a desktop environment with a display server available.
+
+Initialize video before creating a window:
+
+~~~lua
+local sdl = require("@infrared/sdl")
+
+sdl.initVideo()
+local window = sdl.createWindow("Infrared", 800, 600)
+~~~
+
+Keep SDL window, renderer, event, and input operations on the main runtime thread. The current SDL module is not available in the Android runtime build.
+
+## Audio cannot open a device
+
+The audio module requires both SDL3 and SDL3_mixer, plus a working default playback device.
+
+~~~lua
+local audio = require("@infrared/audio")
+local engine = audio.open()
+~~~
+
+If `audio.open()` fails, check that the SDL3_mixer library can be loaded and that the operating system has a playback device available. Audio is not available in the current Android or WebAssembly runtime builds.
+
+## Skia reports that its native library is unavailable
+
+Desktop Skia uses the SkiaSharp native library packaged for the matching platform and architecture. The current Android build provides unavailable-platform stubs rather than a SkiaSharp Android backend.
+
+When developing from source on Linux, check the runtime's native library packaging and loader paths. Prebuilt releases include the runtime assets for the release targets.
+
+For images inside a bundle, use `@infrared/embed` to read the bytes and `skia.decodeImage()` to decode them. `skia.loadImage()` reads from the host filesystem.
+
+## Vulkan works but cannot present a frame
+
+The current `@infrared/vulkan` module is a device, buffer, queue, transfer command, and fence API. It does not currently implement surfaces, swapchains, presentation, image views, render passes, shaders, or graphics pipelines.
+
+A Vulkan instance and logical device can be created without a window, but that does not provide a complete graphics presentation path. See [Vulkan](/docs/vulkan) for the current API scope.
+
+## Where to look next
+
+- [Installation](/docs/install)
+- [Command line](/docs/cli)
+- [Projects and native imports](/docs/projects)
+- [FFI](/docs/ffi)
+- [Transpiler rules](/docs/transpiler)

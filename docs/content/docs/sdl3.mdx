@@ -1,9 +1,11 @@
 ---
 title: SDL3
-description: Luau API for windows, rendering, events, keyboard, and mouse input.
+description: Create windows, handle input, render shapes, and manage SDL events from Luau.
 ---
 
-The @infrared/sdl library gives Luau scripts access to SDL3 windows, renderers, and input events.
+The `@infrared/sdl` module exposes a small SDL3 API for desktop applications. Use it to create a window, poll input events, and draw with an SDL renderer.
+
+SDL operations must remain on the runtime's main thread. Infrared locks the Go runtime to the thread that owns the SDL and Luau state. Do not move window or renderer calls into a separate native thread.
 
 ## Create a window
 
@@ -12,34 +14,207 @@ local sdl = require("@infrared/sdl")
 
 sdl.initVideo()
 
-local window = sdl.createWindow(
-    "Infrared",
-    960,
-    540,
-    sdl.windowFlags.RESIZABLE
+local window = sdl.createWindow("My Infrared app", 960, 540)
+local renderer = window:createRenderer()
+
+renderer:setDrawColor(24, 27, 35, 255)
+renderer:clear()
+renderer:present()
+
+renderer:destroy()
+window:destroy()
+sdl.quit()
+~~~
+
+`init()` initializes video by default. You can also call `initVideo()` when you only need a window. Initialize SDL before creating a window.
+
+## Initialize and shut down
+
+| Function | Description |
+| --- | --- |
+| `init(flags?)` | Initializes SDL. Without an argument, initializes video. Pass one initialization flag bitmask to choose other subsystems. |
+| `initVideo()` | Initializes the video subsystem. |
+| `initAudio()` | Initializes SDL audio. This is separate from the `@infrared/audio` mixer API. |
+| `quit()` | Shuts down SDL and clears the runtime's video-initialized state. |
+| `wasInit(flags)` | Returns the initialized subsystem flags. |
+| `pumpEvents()` | Updates SDL's internal event queue without consuming events. |
+| `pollEvent()` | Returns one event, or `nil` if none is available. |
+| `pollEvents()` | Returns all currently queued events. |
+| `delay(milliseconds)` | Suspends the calling thread for the requested duration. |
+| `ticksNS()` | Returns SDL's elapsed tick count in nanoseconds. |
+| `getKeyboardState()` | Returns the current keyboard state as a boolean array. |
+| `getMouseState()` | Returns a table with `buttons`, `x`, and `y`. |
+
+`pumpEvents()` does not consume events. Use `pollEvent()` or `pollEvents()` to retrieve them. The task scheduler also calls the event pump while waiting for scheduled work after SDL video is initialized.
+
+## Window flags
+
+The module exposes these values through `sdl.windowFlags`:
+
+| Flag | Description |
+| --- | --- |
+| `FULLSCREEN` | Creates a fullscreen window. |
+| `HIDDEN` | Creates a hidden window. |
+| `BORDERLESS` | Creates a window without a standard border. |
+| `RESIZABLE` | Allows the user to resize the window. |
+
+Combine flags with `bit32.bor()`:
+
+~~~lua
+local flags = bit32.bor(
+    sdl.windowFlags.RESIZABLE,
+    sdl.windowFlags.HIDDEN
 )
 
-local windowID = window:id()
+local window = sdl.createWindow("Configured window", 800, 600, flags)
+window:show()
+~~~
+
+The event constants are available through `sdl.events`: `QUIT`, `WINDOW_RESIZED`, `WINDOW_PIXEL_SIZE_CHANGED`, `WINDOW_CLOSE_REQUESTED`, `KEY_DOWN`, `KEY_UP`, `TEXT_INPUT`, `MOUSE_MOTION`, `MOUSE_BUTTON_DOWN`, `MOUSE_BUTTON_UP`, and `MOUSE_WHEEL`.
+
+## Window methods
+
+A window is returned by `createWindow(title, width, height, flags?)`.
+
+| Method | Description |
+| --- | --- |
+| `id()` | Returns the SDL window ID. |
+| `title()` | Returns the current title. |
+| `getSize()` | Returns the window width and height. |
+| `setTitle(title)` | Changes the title. |
+| `setSize(width, height)` | Changes the window size. |
+| `show()` / `hide()` | Shows or hides the window. |
+| `setResizable(enabled)` | Enables or disables resizing. |
+| `setPosition(x, y)` | Sets the window position. |
+| `getPosition()` | Returns the window position. |
+| `setMinimumSize(width, height)` | Sets the minimum size. |
+| `setMaximumSize(width, height)` | Sets the maximum size. |
+| `setFullscreen(enabled)` | Enables or disables fullscreen mode. |
+| `maximize()` / `minimize()` / `restore()` | Changes the window state. |
+| `setOpacity(value)` | Sets window opacity. |
+| `startTextInput()` / `stopTextInput()` | Starts or stops text input. |
+| `flags()` | Returns the current window flags. |
+| `createRenderer(name?)` | Creates a renderer for the window. |
+| `destroy()` | Destroys the window. |
+| `isDestroyed()` | Checks whether the window was destroyed. |
+
+Destroy the renderer before destroying its window.
+
+## Handle events
+
+Use `pollEvents()` once per frame to retrieve the events currently queued by SDL:
+
+~~~lua
+local events = sdl.pollEvents()
+
+for _, event in events do
+    if event.type == sdl.events.QUIT then
+        running = false
+    elseif event.name == "keyboard" and event.down and not event["repeat"] then
+        print("Key pressed:", event.key, event.scancode)
+    elseif event.name == "textInput" then
+        print("Text:", event.text)
+    elseif event.name == "mouseMotion" then
+        print("Mouse:", event.x, event.y)
+    end
+end
+~~~
+
+Each event is a table. The common fields are:
+
+| Field | Description |
+| --- | --- |
+| `type` | Numeric SDL event type. |
+| `timestamp` | SDL event timestamp. |
+| `name` | Simplified event category. |
+| `windowID` | Window associated with the event, when present. |
+| `data1`, `data2` | Window event data, such as dimensions or position. |
+| `key`, `scancode` | Keyboard key and scancode. |
+| `modifiers` | Modifier key bitmask. |
+| `down` | Whether the key or mouse button is pressed. |
+| `repeat` | Whether a keyboard event is a repeat. |
+| `text` | Text input for a text event. |
+| `x`, `y` | Position or event coordinates. |
+| `xrel`, `yrel` | Relative mouse movement. |
+| `state` | Mouse button state bitmask for motion events. |
+| `button`, `clicks` | Mouse button and click count. |
+| `mouseX`, `mouseY` | Mouse position reported by a wheel event. |
+
+The `name` field is one of `quit`, `window`, `keyboard`, `textInput`, `mouseMotion`, `mouseButton`, `mouseWheel`, or `unknown`. Window events include resize, pixel-size changes, moves, and close requests. Check the numeric `type` when you need to distinguish individual SDL event kinds. `sdl.events` exposes the common resize, pixel-size-change, and close-request constants listed above; the moved event is identified by its numeric SDL event type.
+
+## Keyboard and mouse state
+
+`getKeyboardState()` returns a boolean array representing the current SDL keyboard state. SDL scancodes are zero-based, while Luau arrays are one-based, so a scancode maps to the array index `scancode + 1`.
+
+~~~lua
+local keyboard = sdl.getKeyboardState()
+local isWDown = keyboard[26 + 1]
+
+local mouse = sdl.getMouseState()
+print(mouse.x, mouse.y, mouse.buttons)
+~~~
+
+The mouse `buttons` field is an SDL button bitmask. Use SDL button masks when checking individual buttons.
+
+## Draw with an SDL renderer
+
+A renderer is created with `window:createRenderer(name?)`. Omit the name to let SDL choose an available renderer.
+
+~~~lua
 local renderer = window:createRenderer()
+
+renderer:setDrawColor(30, 34, 45, 255)
+renderer:clear()
+
+renderer:setDrawColor(90, 170, 240, 255)
+renderer:fillRect(40, 40, 180, 90)
+
+renderer:setDrawColor(245, 245, 250, 255)
+renderer:drawRect(260, 40, 180, 90)
+renderer:drawLine(40, 180, 440, 180)
+
+renderer:present()
+~~~
+
+| Method | Description |
+| --- | --- |
+| `setDrawColor(r, g, b, a)` | Sets the draw color. Each channel is an integer from 0 to 255. |
+| `clear()` | Clears the render target using the current draw color. |
+| `fillRect(x, y, width, height)` | Draws a filled rectangle. |
+| `drawRect(x, y, width, height)` | Draws a rectangle outline. |
+| `drawLine(x1, y1, x2, y2)` | Draws a line. |
+| `present()` | Presents the completed frame. |
+| `setVSync(value)` | Sets the renderer's vertical sync mode. |
+| `getOutputSize()` | Returns renderer output width and height. |
+| `debugText(x, y, text)` | Draws SDL's built-in debug text. |
+| `drawSkia(canvas)` | Uploads a Skia canvas to an SDL texture and draws it. |
+| `destroy()` | Destroys the renderer. |
+| `isDestroyed()` | Checks whether the renderer was destroyed. |
+
+Call `present()` after drawing each frame. The renderer's output size can differ from the window's logical size on high-DPI displays.
+
+## A simple frame loop
+
+~~~lua
 local running = true
 
 while running do
     for _, event in sdl.pollEvents() do
-        if event.name == "quit"
-            or (event.type == sdl.events.WINDOW_CLOSE_REQUESTED
-                and event.windowID == windowID) then
+        if event.type == sdl.events.QUIT then
+            running = false
+        elseif event.name == "window" and event.type == sdl.events.WINDOW_CLOSE_REQUESTED then
             running = false
         end
     end
 
-    renderer:setDrawColor(22, 24, 30, 255)
+    renderer:setDrawColor(24, 27, 35, 255)
     renderer:clear()
 
-    renderer:setDrawColor(230, 70, 80, 255)
-    renderer:fillRect(40, 40, 220, 120)
+    renderer:setDrawColor(90, 170, 240, 255)
+    renderer:fillRect(40, 40, 120, 80)
 
     renderer:present()
-    sdl.delay(16)
+    task.wait()
 end
 
 renderer:destroy()
@@ -47,81 +222,8 @@ window:destroy()
 sdl.quit()
 ~~~
 
-Window and renderer methods use colon syntax.
+## Platform support and thread rules
 
-## SDL functions
+The current SDL3 module is for desktop windowing. It is not available in the Android runtime build.
 
-| Function | Description |
-| --- | --- |
-| init() | Initializes SDL video. |
-| initVideo() | Initializes video. |
-| initAudio() | Initializes audio. |
-| quit() | Shuts SDL down. |
-| createWindow(title, width, height, flags?) | Creates a window. |
-| pollEvent() | Returns one event, or nil when the queue is empty. |
-| pollEvents() | Returns all currently pending events. |
-| pumpEvents() | Updates SDL's internal event queue without consuming queued events. The scheduler also calls this while `task.wait()` is waiting. |
-| delay(milliseconds) | Pauses for the requested number of milliseconds. |
-| ticksNS() | Returns SDL's nanosecond tick counter. |
-| wasInit(flags) | Returns the initialized SDL subsystem flags. |
-| getKeyboardState() | Returns the current keyboard state. |
-| getMouseState() | Returns the current mouse state. |
-
-Event constants are available under sdl.events. Window creation flags are under sdl.windowFlags:
-
-~~~lua
-sdl.windowFlags.FULLSCREEN
-sdl.windowFlags.HIDDEN
-sdl.windowFlags.BORDERLESS
-sdl.windowFlags.RESIZABLE
-~~~
-
-## Window methods
-
-A window provides:
-
-- id(), title(), getSize(), and getPosition()
-- setTitle(title), setSize(width, height), and setPosition(x, y)
-- show(), hide(), and setResizable(enabled)
-- setMinimumSize(width, height) and setMaximumSize(width, height)
-- setFullscreen(enabled), maximize(), minimize(), and restore()
-- setOpacity(value), startTextInput(), and stopTextInput()
-- flags(), createRenderer(name?), destroy(), and isDestroyed()
-
-## Renderer methods
-
-A renderer provides:
-
-- setDrawColor(red, green, blue, alpha)
-- clear(), fillRect(x, y, width, height), drawRect(x, y, width, height), and drawLine(x1, y1, x2, y2)
-- debugText(x, y, text), setVSync(value), and getOutputSize()
-- present(), drawSkia(canvas), destroy(), and isDestroyed()
-
-Colors use 8-bit red, green, blue, and alpha values.
-
-## Events
-
-Each event is a Luau table with a name and type. The name is one of:
-
-| Event name | Extra fields |
-| --- | --- |
-| quit | timestamp |
-| window | windowID, data1, data2 |
-| keyboard | windowID, key, scancode, modifiers, down, repeat |
-| textInput | windowID, text |
-| mouseMotion | windowID, x, y, xrel, yrel, state |
-| mouseButton | windowID, button, down, clicks, x, y |
-| mouseWheel | windowID, x, y, mouseX, mouseY |
-
-Keyboard state is returned as a boolean array. SDL scancodes are zero-based, while Luau arrays are one-based, so add one when indexing:
-
-~~~lua
-local keyboard = sdl.getKeyboardState()
-local wIsDown = keyboard[26 + 1]
-~~~
-
-Keep the window and event loop on the main thread. Infrared pins its executable runtime to the main OS thread and pumps SDL events during scheduled waits. `pumpEvents()` does not remove events from the queue; use `pollEvent()` or `pollEvents()` to retrieve them. SDL video and event functions should not be called from background workers.
-
-## Platform support
-
-SDL initialization is available on desktop targets. The current Android runtime build returns an unsupported-platform error for SDL calls.
+Initialize SDL once before creating windows. Keep SDL, window, renderer, event, and graphics operations on the runtime's main thread. The task scheduler runs Luau callbacks cooperatively on that thread. It does not make SDL calls safe from native worker threads.

@@ -9,8 +9,13 @@ fi
 if [ "$RUNNER_OS" = "macOS" ]; then
   export CGO_LDFLAGS_ALLOW='-Wl,-rpath,@loader_path'
 elif [ "$RUNNER_OS" = "Windows" ]; then
-  export CC=gcc
-  export CXX=g++
+  if [ "$GOARCH" = "arm64" ]; then
+    export CC=clang
+    export CXX=clang++
+  else
+    export CC=gcc
+    export CXX=g++
+  fi
 fi
 
 mkdir -p dist

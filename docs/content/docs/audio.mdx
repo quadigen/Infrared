@@ -1,36 +1,36 @@
 ---
 title: Audio
-description: Load and play audio using SDL3_mixer.
+description: Load sounds and control playback through SDL3_mixer.
 ---
 
-The `@infrared/audio` module provides audio playback through SDL3_mixer.
+The `@infrared/audio` module provides sound playback through SDL3_mixer.
 
 ## Open an audio device
 
 ~~~lua
 local audio = require("@infrared/audio")
 
-local device = audio.open()
-local click = device:load("assets/click.wav")
+local engine = audio.open()
+local click = engine:load("assets/click.wav")
 
 click:play()
-
-device:close()
+engine:close()
 ~~~
 
-`audio.open()` opens the default playback device and returns an audio engine. The engine owns the loaded sounds and releases them when it is closed.
+`audio.open()` opens the default playback device and returns an audio engine. The engine owns its loaded sounds. Closing it stops playback and releases the sounds and mixer resources.
 
 ## Load and play sounds
 
 ~~~lua
-local device = audio.open()
+local audio = require("@infrared/audio")
+local engine = audio.open()
 
-local music = device:load("assets/music.ogg")
+local music = engine:load("assets/music.ogg")
 music:setVolume(0.5)
 music:setPitch(1.0)
 music:playLooped()
 
-local click = device:loadPredecoded("assets/click.wav")
+local click = engine:loadPredecoded("assets/click.wav")
 click:play()
 
 print(click:durationMilliseconds())
@@ -40,42 +40,46 @@ click:resume()
 click:stop()
 click:destroy()
 
-device:setVolume(0.8)
-device:close()
+engine:setVolume(0.8)
+engine:close()
 ~~~
 
-`load(path)` loads audio for playback. `loadPredecoded(path)` fully decodes the audio before returning, which can use more memory but avoids decoding during playback.
+`load(path)` loads a sound for playback. `loadPredecoded(path)` decodes the audio before returning. Predecoding can use more memory, but avoids decoding during playback.
 
-## Audio engine
+## Audio engine methods
 
 | Method | Description |
 | --- | --- |
-| load(path) | Loads an audio file. |
-| loadPredecoded(path) | Loads and fully decodes an audio file. |
-| setVolume(value) | Sets the engine's master gain from 0 to 1. |
-| close() | Stops playback and releases all sounds and the mixer. |
+| `load(path)` | Loads an audio file. |
+| `loadPredecoded(path)` | Loads and fully decodes an audio file. |
+| `setVolume(value)` | Sets the master gain from 0 to 1. |
+| `close()` | Stops playback and releases the engine and its sounds. |
 
 ## Sound methods
 
 | Method | Description |
 | --- | --- |
-| play() | Plays once. |
-| playLooped() | Plays continuously until stopped. |
-| playWithLoops(count) | Plays once plus the requested number of repeats. Use -1 for infinite looping. |
-| stop() | Stops playback. |
-| pause() | Pauses playback. |
-| resume() | Resumes playback. |
-| setVolume(value) | Sets this sound's gain from 0 to 1. |
-| volume() | Returns this sound's gain. |
-| setPitch(ratio) | Sets playback frequency ratio from 0.1 to 4. |
-| isPlaying() | Returns whether the sound is playing. |
-| isPaused() | Returns whether the sound is paused. |
-| durationMilliseconds() | Returns the sound duration in milliseconds. |
-| isDestroyed() | Returns whether the sound has been released. |
-| destroy() | Stops and releases this sound. |
+| `play()` | Plays once. |
+| `playLooped()` | Plays continuously until stopped. |
+| `playWithLoops(count)` | Plays once plus the requested number of repeats. Use `-1` for infinite looping. |
+| `stop()` | Stops playback. |
+| `pause()` | Pauses playback. |
+| `resume()` | Resumes playback. |
+| `setVolume(value)` | Sets the sound gain from 0 to 1. |
+| `volume()` | Returns the sound gain. |
+| `setPitch(ratio)` | Sets the playback frequency ratio from 0.1 to 4. |
+| `isPlaying()` | Returns whether the sound is playing. |
+| `isPaused()` | Returns whether the sound is paused. |
+| `durationMilliseconds()` | Returns the sound duration in milliseconds. |
+| `isDestroyed()` | Returns whether the sound has been released. |
+| `destroy()` | Stops and releases the sound. |
 
-## Assets and platform requirements
+## File paths
 
-When an audio path exists in the application's asset filesystem, Infrared loads it from there. This includes assets embedded when an application is bundled. Otherwise, the path is resolved by the host filesystem.
+When the requested path exists in the application's embedded asset filesystem, Infrared loads it from there. Otherwise, it resolves the path against the host filesystem.
 
-Audio requires the SDL3 and SDL3_mixer native shared libraries to be available to the application. SDL3_mixer is a separate native dependency from SDL3. The current runtime build does not provide this backend on Android or WebAssembly.
+This lets the same code load an asset from an exported bundle or from a development directory. See [Embedded files](/docs/embed) to learn how to package assets.
+
+## Platform requirements
+
+Audio uses SDL3 and SDL3_mixer native shared libraries. SDL3_mixer is a separate dependency from SDL3. The current runtime build does not provide this audio backend on Android or WebAssembly.

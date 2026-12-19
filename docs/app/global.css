@@ -2,8 +2,69 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 
+:root {
+  color-scheme: light;
+  --color-fd-background: #faf8f7;
+  --color-fd-foreground: #241b1a;
+  --color-fd-muted: #f0ecea;
+  --color-fd-muted-foreground: #796d69;
+  --color-fd-popover: #fffdfc;
+  --color-fd-popover-foreground: #241b1a;
+  --color-fd-card: #fffdfc;
+  --color-fd-card-foreground: #241b1a;
+  --color-fd-border: rgb(91 55 48 / 13%);
+  --color-fd-primary: #c83f35;
+  --color-fd-primary-foreground: #fffaf9;
+  --color-fd-secondary: #f1e8e5;
+  --color-fd-secondary-foreground: #6f2b25;
+  --color-fd-accent: #f6e8e5;
+  --color-fd-accent-foreground: #9f3029;
+  --color-fd-ring: #d94d42;
+  --color-fd-overlay: rgb(35 18 16 / 22%);
+}
+
+.dark {
+  color-scheme: dark;
+  --color-fd-background: #100f10;
+  --color-fd-foreground: #f4efed;
+  --color-fd-muted: #1c191a;
+  --color-fd-muted-foreground: #a99b98;
+  --color-fd-popover: #191516;
+  --color-fd-popover-foreground: #f4efed;
+  --color-fd-card: #191516;
+  --color-fd-card-foreground: #f4efed;
+  --color-fd-border: rgb(255 220 214 / 12%);
+  --color-fd-primary: #ff7569;
+  --color-fd-primary-foreground: #210c0a;
+  --color-fd-secondary: #2b1c1b;
+  --color-fd-secondary-foreground: #f4d8d4;
+  --color-fd-accent: #34201e;
+  --color-fd-accent-foreground: #ffb0a8;
+  --color-fd-ring: #ff7569;
+  --color-fd-overlay: rgb(0 0 0 / 48%);
+}
+
 html {
   scrollbar-gutter: stable;
+  scroll-behavior: smooth;
+}
+
+body {
+  background-image: radial-gradient(
+    ellipse at 88% 0%,
+    rgb(200 63 53 / 5%),
+    transparent 34rem
+  );
+}
+
+::selection {
+  color: var(--color-fd-primary-foreground);
+  background: var(--color-fd-primary);
+}
+
+pre {
+  border: 1px solid var(--color-fd-border);
+  border-radius: 0.9rem;
 }
 
 html > body[data-scroll-locked] {

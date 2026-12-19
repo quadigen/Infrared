@@ -4,11 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"infrared/bundle"
+	"infrared/ember"
 	"infrared/libs"
 	"infrared/linker"
 	"infrared/modulefs"
+	"infrared/nativebuild"
 	"infrared/network"
 	"infrared/processor"
+	"infrared/project"
+	"infrared/runtimeinfo"
 	"infrared/scheduler"
 	"io/fs"
 	"os"
@@ -22,6 +26,7 @@ import (
 )
 
 const bundledModulesDirectory = "__infrared_modules"
+const bundledNativeDirectory = "__infrared_native"
 
 func InstallRequire(v *vm.VM) error {
 	return InstallRequireWithFileSystem(v, os.DirFS("."), nil)
@@ -36,9 +41,18 @@ func InstallRequireWithFileSystem(v *vm.VM, modules fs.FS, assets fs.FS) error {
 }
 
 func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, nativeImage *linker.Image) error {
+	return InstallRequireWithNativeLibraries(v, modules, assets, nativeImage, nil)
+}
+
+func InstallRequireWithNativeLibraries(v *vm.VM, modules fs.FS, assets fs.FS, nativeImage *linker.Image, nativeLibraries map[string]string) error {
+	return InstallRequireWithNativeArtifacts(v, modules, assets, nativeImage, nativeLibraries, nil)
+}
+
+func InstallRequireWithNativeArtifacts(v *vm.VM, modules fs.FS, assets fs.FS, nativeImage *linker.Image, nativeLibraries map[string]string, artifacts map[string]nativebuild.Artifact) error {
 	if modules == nil {
 		modules = os.DirFS(".")
 	}
+	modules = nativebuild.RewriteFileSystem(modules, artifacts)
 	modules = modulefs.OptimizeLuauModules(modules)
 	registry := processor.NewRegistry()
 
@@ -61,6 +75,12 @@ func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, native
 		return err
 	}
 	if err := processor.RegisterUserdata[*libs.SkiaCanvas](registry, v, "SkiaCanvas"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.SkiaImage](registry, v, "SkiaImage"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.SkiaPath](registry, v, "SkiaPath"); err != nil {
 		return err
 	}
 	if err := processor.RegisterUserdata[*libs.VulkanInstance](registry, v, "VulkanInstance"); err != nil {
@@ -88,7 +108,7 @@ func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, native
 		return err
 	}
 
-	if err := registry.Register("@infrared/ffi", libs.NewFFIModuleWithImage(v, nativeImage)); err != nil {
+	if err := registry.Register("@infrared/ffi", libs.NewFFIModuleWithNativeLibraries(v, nativeImage, nativeLibraries)); err != nil {
 		return err
 	}
 	if err := registry.Register("@infrared/fs", &libs.FileSystem{}); err != nil {
@@ -119,7 +139,10 @@ func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, native
 	if err := registry.InstallWithRequire(v, modules); err != nil {
 		return err
 	}
-	return scheduler.InstallWithEventPump(v.State(), libs.SdlLib().PumpEvents)
+	if err := scheduler.InstallWithEventPump(v.State(), libs.SdlLib().PumpEvents); err != nil {
+		return err
+	}
+	return runtimeinfo.Install(v, os.Getenv("INFRARED_VERSION"))
 }
 
 func runSandboxedBytecode(state *luau.State, bytecode []byte, chunkName string) error {
@@ -144,6 +167,17 @@ func runSandboxedBytecode(state *luau.State, bytecode []byte, chunkName string) 
 }
 
 func compileRuntimeScript(source string) ([]byte, error) {
+	return compileRuntimeScriptWithNativeArtifacts(source, nil)
+}
+
+func compileRuntimeScriptWithNativeArtifacts(source string, artifacts map[string]nativebuild.Artifact) ([]byte, error) {
+	if len(artifacts) > 0 {
+		var err error
+		source, err = nativebuild.RewriteImports(source, artifacts)
+		if err != nil {
+			return nil, err
+		}
+	}
 	transpiled, err := libs.TranspileFFI(source)
 	if err != nil {
 		return nil, err
@@ -154,6 +188,35 @@ func compileRuntimeScript(source string) ([]byte, error) {
 		return nil, fmt.Errorf("compile scheduled Luau: %w", err)
 	}
 	return bytecode, nil
+}
+
+type projectBuild struct {
+	Root      string
+	Config    *project.Config
+	Artifacts map[string]nativebuild.Artifact
+}
+
+func prepareProject(scriptPath string) (*projectBuild, error) {
+	root, err := project.FindRoot(scriptPath)
+	if err != nil {
+		return nil, err
+	}
+	config, err := project.LoadOrDefault(root)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := ember.InstallIfNeeded(root); err != nil {
+		return nil, err
+	}
+	imports, err := nativebuild.DiscoverImports(root)
+	if err != nil {
+		return nil, err
+	}
+	artifacts, err := nativebuild.NewBuilder(root, config).BuildImports(imports)
+	if err != nil {
+		return nil, err
+	}
+	return &projectBuild{Root: root, Config: config, Artifacts: artifacts}, nil
 }
 
 func runBundle(path string, args []string) error {
@@ -177,6 +240,11 @@ func runBundledExecutable(executable *bundle.Executable, args []string) error {
 	if executable.Assets == nil {
 		return fmt.Errorf("bundle has no embedded module filesystem")
 	}
+	nativeLibraries, cleanupNative, err := extractBundledNativeLibraries(executable.Assets)
+	if err != nil {
+		return err
+	}
+	defer cleanupNative()
 	moduleFS, err := fs.Sub(executable.Assets, bundledModulesDirectory)
 	if err != nil {
 		return fmt.Errorf("bundle module filesystem is missing: %w", err)
@@ -195,7 +263,7 @@ func runBundledExecutable(executable *bundle.Executable, args []string) error {
 	if err := v.Set("arg", args); err != nil {
 		return err
 	}
-	if err := InstallRequireWithNativeImage(v, moduleFS, libs.HidePath(executable.Assets, bundledModulesDirectory), nativeImage); err != nil {
+	if err := InstallRequireWithNativeLibraries(v, moduleFS, libs.HidePath(executable.Assets, bundledModulesDirectory), nativeImage, nativeLibraries); err != nil {
 		return err
 	}
 
@@ -208,11 +276,15 @@ func buildBundle(scriptPath, outputPath, assetDirectory, nativeArchivePath strin
 	if err != nil {
 		return err
 	}
+	prepared, err := prepareProject(scriptAbs)
+	if err != nil {
+		return fmt.Errorf("prepare Infrared project: %w", err)
+	}
 	source, err := os.ReadFile(scriptAbs)
 	if err != nil {
 		return fmt.Errorf("read Luau source: %w", err)
 	}
-	bytecode, err := compileRuntimeScript(string(source))
+	bytecode, err := compileRuntimeScriptWithNativeArtifacts(string(source), prepared.Artifacts)
 	if err != nil {
 		return fmt.Errorf("compile Luau source: %w", err)
 	}
@@ -241,24 +313,55 @@ func buildBundle(scriptPath, outputPath, assetDirectory, nativeArchivePath strin
 		}
 	}
 	for _, asset := range assets {
-		if asset.Name == bundledModulesDirectory || strings.HasPrefix(asset.Name, bundledModulesDirectory+"/") {
-			return fmt.Errorf("asset path %q is reserved for bundled Luau modules", asset.Name)
+		if asset.Name == bundledModulesDirectory || strings.HasPrefix(asset.Name, bundledModulesDirectory+"/") ||
+			asset.Name == bundledNativeDirectory || strings.HasPrefix(asset.Name, bundledNativeDirectory+"/") {
+			return fmt.Errorf("asset path %q is reserved for bundled Infrared files", asset.Name)
 		}
 	}
 
-	moduleRoot := filepath.Dir(scriptAbs)
+	for alias, artifact := range prepared.Artifacts {
+		nativePaths := append([]string{artifact.LibraryPath}, artifact.RuntimeLibraries...)
+		seen := make(map[string]bool, len(nativePaths))
+		for _, nativePath := range nativePaths {
+			base := filepath.Base(nativePath)
+			if seen[base] {
+				continue
+			}
+			seen[base] = true
+			data, err := os.ReadFile(nativePath)
+			if err != nil {
+				return fmt.Errorf("read built native library %s (%s): %w", alias, base, err)
+			}
+			assets = append(assets, bundle.Asset{
+				Name: bundledNativeDirectory + "/" + alias + "/" + base,
+				Data: data,
+			})
+		}
+	}
+
+	moduleRoot := prepared.Root
 	modules, err := bundle.CollectLuauModules(moduleRoot)
 	if err != nil {
 		return err
 	}
-	entryName := filepath.Base(scriptAbs)
+	entryRelative, err := filepath.Rel(prepared.Root, scriptAbs)
+	if err != nil {
+		return fmt.Errorf("resolve project entry point: %w", err)
+	}
 	assets = append(assets, bundle.Asset{
 		Name: bundledModulesDirectory + "/.infrared-entry",
-		Data: []byte(filepath.ToSlash(entryName)),
+		Data: []byte(filepath.ToSlash(entryRelative)),
 	})
 	for _, module := range modules {
 		if module.Name == ".infrared-entry" {
 			return fmt.Errorf("source contains reserved file .infrared-entry")
+		}
+		if strings.HasSuffix(strings.ToLower(module.Name), ".lua") || strings.HasSuffix(strings.ToLower(module.Name), ".luau") {
+			rewritten, err := nativebuild.RewriteImports(string(module.Data), prepared.Artifacts)
+			if err != nil {
+				return fmt.Errorf("transpile module %s: %w", module.Name, err)
+			}
+			module.Data = []byte(rewritten)
 		}
 		module.Name = bundledModulesDirectory + "/" + module.Name
 		assets = append(assets, module)
@@ -449,6 +552,40 @@ func main() {
 	}
 
 	switch os.Args[1] {
+	case "init":
+		root := "."
+		if len(os.Args) > 2 {
+			root = os.Args[2]
+		}
+		name := ""
+		if len(os.Args) > 3 {
+			name = os.Args[3]
+		}
+		if err := project.Init(root, name); err != nil {
+			panic(err)
+		}
+		fmt.Printf("Initialized Infrared project in %s\n", root)
+		return
+
+	case "install", "add", "remove", "update", "list", "tree", "search", "info":
+		root, err := project.FindRoot(".")
+		if err != nil {
+			panic(err)
+		}
+		args := append([]string(nil), os.Args[2:]...)
+		switch os.Args[1] {
+		case "update":
+			args = append([]string{"install", "--refresh"}, args...)
+		case "list":
+			args = append([]string{"tree"}, args...)
+		default:
+			args = append([]string{os.Args[1]}, args...)
+		}
+		if err := ember.Run(root, args...); err != nil {
+			panic(err)
+		}
+		return
+
 	case "--link-native":
 		if len(os.Args) < 4 {
 			panic("usage: infrared --link-native <output.irn> <object.o>...")
@@ -517,7 +654,11 @@ func main() {
 	}
 
 	if compileMode {
-		bytecode, err := compileRuntimeScript(string(code))
+		prepared, err := prepareProject(inputPath)
+		if err != nil {
+			panic(fmt.Errorf("prepare Infrared project: %w", err))
+		}
+		bytecode, err := compileRuntimeScriptWithNativeArtifacts(string(code), prepared.Artifacts)
 		if err != nil {
 			panic(err)
 		}
@@ -530,6 +671,14 @@ func main() {
 		}
 		fmt.Printf("Wrote Luau VM bytecode to %s (%d bytes)\n", outputPath, len(bytecode))
 		return
+	}
+
+	var prepared *projectBuild
+	if bytecodeMode {
+		prepared, err = prepareProject(inputPath)
+		if err != nil {
+			panic(fmt.Errorf("prepare Infrared project: %w", err))
+		}
 	}
 
 	if !bytecodeMode {
@@ -554,7 +703,11 @@ func main() {
 	}
 	defer v.Close()
 
-	if err := InstallRequireWithFileSystem(v, moduleFS, nil); err != nil {
+	nativeLibraries := make(map[string]string, len(prepared.Artifacts))
+	for alias, artifact := range prepared.Artifacts {
+		nativeLibraries[alias] = artifact.LibraryPath
+	}
+	if err := InstallRequireWithNativeArtifacts(v, moduleFS, nil, nil, nativeLibraries, prepared.Artifacts); err != nil {
 		panic(err)
 	}
 	v.Sandbox()
@@ -570,4 +723,57 @@ func main() {
 	if err := runSandboxedBytecode(v.State(), bytecode, "@"+chunkName); err != nil {
 		panic(err)
 	}
+}
+
+func extractBundledNativeLibraries(assets fs.FS) (map[string]string, func(), error) {
+	libraries := make(map[string]string)
+	root := bundledNativeDirectory
+	var files []string
+	err := fs.WalkDir(assets, root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if errors.Is(walkErr, fs.ErrNotExist) {
+			return nil
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, err
+	}
+	if len(files) == 0 {
+		return libraries, func() {}, nil
+	}
+	directory, err := os.MkdirTemp("", "infrared-native-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(directory) }
+	for _, name := range files {
+		relative := strings.TrimPrefix(name, root+"/")
+		parts := strings.Split(relative, "/")
+		if len(parts) < 2 || parts[0] == "" {
+			cleanup()
+			return nil, nil, fmt.Errorf("invalid bundled native library path %q", name)
+		}
+		data, err := fs.ReadFile(assets, name)
+		if err != nil {
+			cleanup()
+			return nil, nil, err
+		}
+		target := filepath.Join(directory, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			cleanup()
+			return nil, nil, err
+		}
+		if err := os.WriteFile(target, data, 0o755); err != nil {
+			cleanup()
+			return nil, nil, err
+		}
+		libraries[parts[0]] = target
+	}
+	return libraries, cleanup, nil
 }

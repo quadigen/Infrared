@@ -1,50 +1,53 @@
 ---
 title: Luau performance
-description: Infrared's compiler settings, sandbox configuration, and native-code-generation status.
+description: Compiler optimization, sandboxed execution, scheduling, and native-code-generation status.
 ---
 
-Infrared configures Luau for optimized bytecode execution and uses Luau's sandbox facilities to keep script environments predictable. This improves interpreter performance, but it is not the same as compiling Luau into CPU machine code.
+Infrared configures Luau for optimized bytecode execution and uses Luau's sandbox facilities to keep script environments predictable. This improves interpreter execution, but it is not the same as compiling Luau into CPU machine code.
 
 ## Compiler optimization
 
-Entry scripts and source modules loaded through `require()` are compiled with Luau optimization level 2 (`--!optimize 2`). Infrared adds this as a leading hot comment; an optimization directive already in the source appears later and can override the default. Level 2 enables the compiler's more aggressive optimizations, including profitable local-function inlining, constant folding, and loop unrolling when loop bounds are known at compile time.
+Entry scripts and source modules loaded through `require()` use Luau optimization level 2 by default. Infrared adds this as a leading hot comment. An optimization directive already at the beginning of the source can override the default.
 
-These optimizations preserve Luau execution semantics. They do not turn bytecode into native machine instructions.
+Level 2 enables the compiler's more aggressive optimizations, including profitable local-function inlining, constant folding, and loop unrolling when loop bounds are known at compile time.
 
-Infrared includes a small comparison benchmark:
+These optimizations preserve Luau semantics. They do not turn bytecode into native machine instructions.
+
+Infrared includes a comparison benchmark:
 
 ~~~sh
 go test ./scheduler -run '^$' -bench BenchmarkLuauOptimizationLevels -count=3
 ~~~
 
-The benchmark compares the interpreter with compiler levels 1 and 2 on a numeric loop. Use your own workloads as well; level 2 can have different effects depending on inlining and loop structure.
+The benchmark compares the interpreter with compiler levels 1 and 2 on a numeric loop. Measure your own workload too, because optimization results depend on the code.
 
 ## Sandboxed execution
 
-After Infrared registers its built-in modules, it sandboxes the shared Luau state. Standard-library and host global tables become read-only. Each entry script runs on a separate Luau thread with its own writable global environment that reads shared globals through the sandbox environment.
+After registering built-in modules, Infrared sandboxes the shared Luau state. Standard library and host global tables become read-only. Each entry script runs on a separate Luau thread with its own writable global environment that reads shared globals through the sandbox environment.
 
-The runtime applies this after registering modules, so scripts can still require Infrared libraries. Keep shared API tables stable after startup. Avoid `getfenv`, `setfenv`, and `loadstring` in hot code: these dynamic environment operations can invalidate some of Luau's global-access optimizations.
+Built-in libraries are registered before sandboxing, so scripts can still require them. Keep shared API tables stable after startup.
 
-## Native code generation status
+Avoid unnecessary use of `getfenv`, `setfenv`, and `loadstring` in hot code. Dynamic environment operations can invalidate some global access optimizations.
 
-Luau's optional native code-generation backend can compile selected functions to machine code on supported x64 and arm64 targets. It is useful mainly for compute-heavy Luau code; calls into native libraries and other expensive host APIs do not become faster just because the calling Luau function is compiled natively.
+## Cooperative scheduling
 
-Infrared does **not** currently enable native code generation. The `go-luau` dependency used by this runtime contains the Luau VM and compiler, but does not include the separate `Luau.CodeGen` backend or its C API integration. The VM loader in this vendored build rejects bytecode marked with native-module or native-function flags. Consequently, adding `--!native` or `@native` today would make affected scripts fail to load.
+Infrared includes a cooperative task scheduler. A callback runs on the VM thread until it returns or yields through `task.wait()`. A long-running callback blocks other scheduled callbacks until it yields.
 
-A proper NCG implementation requires:
+The scheduler does not make a synchronous native call or HTTP request asynchronous. See the [Task Scheduler](/docs/task) and [Networking](/docs/net) guides for details.
 
-1. Adding and building the upstream `Luau.CodeGen` sources for supported architectures.
-2. Exposing the CodeGen lifecycle and compile functions through the Go binding.
-3. Creating a CodeGen state for each Luau VM and compiling eligible loaded functions before they execute.
-4. Providing and testing executable-memory allocation and protection on Windows, Linux, and macOS.
-5. Verifying exported executable bundles, runtime memory use, and fallback behavior on unsupported platforms.
+## Native code generation
 
-Do not add `--!native` or `@native` to Infrared scripts until this backend is integrated.
+Luau's optional native code generation backend can compile selected functions to machine code on supported x64 and ARM64 targets. It can help compute-heavy Luau code, but it does not make native library calls or I/O faster by itself.
 
-## Writing fast Luau
+Infrared does not currently enable native code generation. The Go binding used by this runtime includes the Luau VM and compiler, but not the separate `Luau.CodeGen` backend or its C API integration. The VM loader in this build rejects bytecode marked with native-module or native-function flags. Adding `--!native` or `@native` to affected scripts can therefore cause them to fail to load.
+
+A complete NCG implementation would need to build the upstream CodeGen sources, expose the API through the Go binding, create a CodeGen state for each VM, and test executable memory allocation and protection on each supported operating system. Infrared has not completed that integration.
+
+## Writing efficient Luau
 
 - Prefer local variables for frequently used values and functions.
 - Keep table shapes consistent when objects share the same role.
-- Use table literals for fixed-shape objects and `table.create` when an array's capacity is known.
-- Avoid unnecessary environment mutation and dynamic metatable chains in hot paths.
-- Profile compute-heavy functions before choosing them for native compilation; NCG is not guaranteed to improve host API or I/O-bound code.
+- Use table literals for fixed-shape objects.
+- Use `table.create()` when an array's capacity is known.
+- Avoid unnecessary environment mutation and dynamic metatable chains in hot code.
+- Profile before optimizing. Native calls, file I/O, and network waits often dominate the cost of a Luau function.

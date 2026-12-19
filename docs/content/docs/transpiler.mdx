@@ -1,20 +1,21 @@
 ---
 title: Transpiler rules
-description: Luau source conveniences for interpolated strings, null coalescing, FFI imports, enums, and typed structs.
+description: Luau source conveniences for strings, null fallbacks, enums, structs, and native imports.
 ---
 
-Infrared adds a few source-level conveniences to Luau. They are rewritten before the script is compiled, so normal Luau syntax remains available.
+Infrared rewrites a small set of Luau source conveniences before compiling the script. You can keep writing normal Luau everywhere else.
 
 The transpiler supports:
 
-- Interpolated strings and null-coalescing expressions.
-- FFI imports, which load a native library into a Luau variable.
-- Enum declarations, which create named numeric constants and C enum types for the FFI.
-- Struct declarations, which create a Luau constructor and can also describe C structs to the FFI.
+- Interpolated strings such as `$"Hello, {name}"`.
+- Null coalescing with `??`.
+- Enum declarations.
+- Typed struct declarations and constructor shorthand.
+- FFI import declarations.
 
-## String interpolation
+## Interpolated strings
 
-Prefix a quoted string with $ and put Luau expressions inside braces:
+Put a `$` before a quoted string and place Luau expressions inside braces:
 
 ~~~lua
 local name = "Infrared"
@@ -24,20 +25,20 @@ local message = $"Hello, {name}! Version {version + 1}."
 print(message)
 ~~~
 
-Both single and double quotes are supported. Expressions are evaluated from left to right and converted with tostring. A normal quoted string without interpolation can also use the $ prefix.
+Single and double quotes are supported. Expressions are evaluated from left to right and converted with `tostring()`.
 
-Use doubled braces for literal braces:
+Use doubled braces when you need literal braces:
 
 ~~~lua
 local template = $"{{name}} = {{{name}}}"
 -- {name} = {Infrared}
 ~~~
 
-Each expression is transpiled as Luau, so struct constructor shorthand and null-coalescing can be used inside an interpolation. Empty or unmatched interpolation braces are rejected.
+An interpolation can contain normal Luau expressions, struct constructor shorthand, and null coalescing. Empty or unmatched braces are errors.
 
 ## Null coalescing
 
-Use ?? to provide a fallback only when the left expression is nil:
+Use `??` to provide a fallback only when the left side is `nil`:
 
 ~~~lua
 local config = {
@@ -52,85 +53,19 @@ assert(title == "Untitled")
 assert(enabled == false)
 ~~~
 
-The fallback is evaluated lazily, so it is not called when the left value is present. The operator checks for nil specifically; false, 0, and empty strings are all preserved.
+The right side is evaluated only when the left side is `nil`. The operator does not treat `false`, `0`, or an empty string as missing.
 
-The operator binds more tightly than and/or. Use parentheses when the fallback itself combines logical expressions:
+The operator binds more tightly than `and` and `or`. Use parentheses when the fallback combines logical expressions:
 
 ~~~lua
 local displayName = user.name ?? (user.nickname or "Guest")
 ~~~
 
-Keep the operator and its left operand on the same source line. The fallback can span multiple lines when enclosed in parentheses.
-
-## FFI import
-
-Use this form to load a native library:
-
-~~~lua
-ffi import libc from "libc.so.6" {
-    headers = {"string.h", "stdlib.h"},
-}
-
-print(libc.strlen("Hello"))
-~~~
-
-The declaration follows this pattern:
-
-~~~text
-ffi import name from "library path" {
-    -- regular Luau table fields
-}
-~~~
-
-The name becomes the local variable that receives the loaded library. Use a valid Luau identifier that is not a reserved keyword. The library path must be a quoted string.
-
-The options block is required. It can be empty as syntax, but a working import must provide at least one source of C declarations through headers or headerSource:
-
-~~~lua
-ffi import native from "libnative.so" {
-    headerSource = "int native_add(int a, int b);"
-}
-~~~
-
-### Import options
-
-The options use ordinary Luau table syntax and are passed to ffi.loadLib.
-
-| Option | Value | Purpose |
-| --- | --- | --- |
-| headers | Array of strings | Header files that declare the native functions and types. |
-| headerSource | String | C declarations written directly in the script. |
-| includeDirs | Array of strings | Extra directories for Clang to search for headers. |
-| defines | Array of strings | Preprocessor definitions used while reading headers. |
-| rawCStringReturns | Array of strings | Function names whose char pointer return values should remain native pointers. |
-
-Example using declarations directly:
-
-~~~lua
-ffi import mathlib from "libmath.so" {
-    headerSource = [[
-        double clamp_value(double value, double minimum, double maximum);
-    ]]
-}
-
-print(mathlib.clamp_value(12, 0, 10))
-~~~
-
-You can use headers, headerSource, or both. Put commas between table fields as you would in a normal Luau table.
-
-### Import syntax rules
-
-- ffi, import, and from must appear in that order.
-- The variable name must be an identifier.
-- The library path must use single or double quotes.
-- An options table enclosed in braces is mandatory.
-- Whitespace and comments are allowed between the declaration parts.
-- Nested table braces, quoted strings, long-bracket strings, and comments inside the options block are kept intact.
-- The declaration is recognized as code, not when the same text appears inside a quoted string or a Lua comment.
+Keep the operator and its left operand on the same source line. The right side can span multiple lines when enclosed in parentheses.
 
 ## Enum declarations
 
-An enum declaration creates a Luau table of numeric constants:
+An enum creates a Luau table of numeric constants:
 
 ~~~lua
 enum WindowState
@@ -146,41 +81,36 @@ assert(WindowState.Closing == 8)
 assert(WindowState.Closed == 9)
 ~~~
 
-Values start at zero by default and increment from the previous value. You can assign an explicit value to any member; the next implicit member increments from that value. Initializers support signed 32-bit integer constant expressions with decimal, hexadecimal, and binary literals, parentheses, unary +, -, and ~, arithmetic operators (+, -, *, /, %), shifts (`<<`, `>>`), and bitwise operators (&, |, ^). An initializer can refer to earlier members in the same enum, which makes bitmasks straightforward. Unknown names, division by zero, invalid shifts, and results outside the signed 32-bit range are rejected. Each enum member is declared on its own line.
+Values start at zero. Each implicit value increments from the previous value. An explicit value changes the value used by the next implicit member.
 
-Enums are also emitted as C enum declarations when an FFI import is present, so they can be used in native function signatures and struct fields:
+Initializers accept signed 32-bit integer expressions. Supported expressions include:
+
+- Decimal, hexadecimal, and binary integer literals.
+- Parentheses and unary `+`, `-`, and `~`.
+- Arithmetic `+`, `-`, `*`, `/`, and `%`.
+- Shifts `<<` and `>>`.
+- Bitwise `&`, `|`, and `^`.
+- Names of earlier members in the same enum.
 
 ~~~lua
-enum Color
-    Red
-    Green
-    Blue
+enum WindowFlags
+    NONE = 0
+    VISIBLE = 1
+    RESIZABLE = 1 << 1
+    BORDERLESS = 1 << 2
+    DEFAULT = VISIBLE | RESIZABLE
 end
-
-struct ColorState
-    current: Color
-    history: Color[4]
-end
-
-ffi import palette from "libpalette.so" {
-    headerSource = [[
-        Color next_color(Color current);
-    ]]
-}
-
-local state = new ColorState {
-    current = Color.Green,
-    history = {Color.Red, Color.Green, Color.Blue, Color.Red},
-}
-
-state.current = palette.next_color(state.current)
 ~~~
 
-The Luau form is a table, so values are accessed as EnumName.Member. The generated C enumerators are prefixed with the enum name (for example, Color_Green) to avoid collisions between C enum members. Enum types use the C int ABI mapping. Do not redeclare the same enum in headerSource or an included header because the transpiler already supplies its C definition. Enum declarations must be at the start of a line, cannot be empty, and cannot share a type name with a struct.
+Unknown names, division by zero, invalid shifts, and results outside the signed 32-bit range are rejected. Each member must be on its own line.
+
+When an FFI import is present in the same source, Infrared also emits C enum declarations for these types. Generated C enumerators are prefixed with their enum name to prevent collisions. For example, `WindowFlags_VISIBLE`.
+
+Do not redeclare the same enum in `headerSource` or an included header. The transpiler already supplies its C definition. Enum declarations must begin at the start of a line, cannot be empty, and cannot share a type name with a struct.
 
 ## Struct declarations
 
-A struct declaration creates a Luau table class with a .new(fields) constructor:
+A struct declaration creates a Luau table class with a `.new(fields)` constructor:
 
 ~~~lua
 struct Vec2
@@ -194,39 +124,28 @@ local position = new Vec2 {
 }
 ~~~
 
-The declaration uses one field per line. Field names must be valid C identifiers and cannot be C keywords. Each field has a name, a type, and an optional default:
+Declare one field per line. The closing `end` must be on its own line. Empty structs are not supported.
 
-~~~text
-struct Name
-    fieldName: type
-    anotherField: type = defaultExpression
-end
-~~~
+### Supported field types
 
-The closing end must be on its own line. Empty structs are not accepted.
-
-### Field types
-
-The following aliases are supported:
-
-| Struct type | C type |
+| Struct field type | Generated C type |
 | --- | --- |
-| i8, int8, s8 | signed char |
-| u8, uint8 | unsigned char |
-| i16, int16, s16 | short |
-| u16, uint16 | unsigned short |
-| i32, int32, s32, int | int |
-| u32, uint32, uint | unsigned int |
-| i64, int64, s64 | long long |
-| u64, uint64 | unsigned long long |
-| f32, float | float |
-| f64, double, number | double |
-| bool, boolean | _Bool |
-| char | char |
-| string | const char * |
-| ptr | void * |
+| `i8`, `int8`, `s8` | `signed char` |
+| `u8`, `uint8` | `unsigned char` |
+| `i16`, `int16`, `s16` | `short` |
+| `u16`, `uint16` | `unsigned short` |
+| `i32`, `int32`, `s32`, `int` | `int` |
+| `u32`, `uint32`, `uint` | `unsigned int` |
+| `i64`, `int64`, `s64` | `long long` |
+| `u64`, `uint64` | `unsigned long long` |
+| `f32`, `float` | `float` |
+| `f64`, `double`, `number` | `double` |
+| `bool`, `boolean` | `_Bool` |
+| `char` | `char` |
+| `string` | `const char *` |
+| `ptr` | `void *` |
 
-A declared struct or enum can be used as a field type. Add an asterisk to make a pointer to a declared struct, enum, or scalar type. The string and ptr aliases are already pointer types, so do not add another asterisk to them:
+A previously declared struct or enum can be used as a field type. Add `*` for a pointer to a declared struct, enum, or scalar type.
 
 ~~~lua
 struct Vec3
@@ -242,9 +161,9 @@ struct Entity
 end
 ~~~
 
-When one struct contains another struct by value, declare the inner struct first. Pointer fields do not require the pointed-to struct to appear earlier.
+When one struct contains another struct by value, declare the inner struct first. Pointer fields can refer to a struct declared later. The `string` and `ptr` aliases already represent pointers, so do not add another asterisk to them.
 
-### Fixed-size arrays
+### Fixed arrays
 
 Add a fixed length in square brackets:
 
@@ -255,11 +174,11 @@ struct Transform
 end
 ~~~
 
-Array lengths must be between 1 and 4096. Fixed arrays of built-in pointer fields such as string, ptr, or scalar pointer aliases are not supported.
+Array lengths must be between 1 and 4096. Fixed arrays of pointer fields are not supported.
 
 ### Defaults and constructor behavior
 
-A field without a default is required. A field with a default uses that Luau expression when the caller leaves the field out:
+Fields without defaults are required. Fields with defaults use their Luau expression when the caller leaves the field out:
 
 ~~~lua
 struct WindowOptions
@@ -274,15 +193,9 @@ local options = new WindowOptions {
 }
 ~~~
 
-The constructor:
+The constructor uses supplied values, evaluates defaults for fields that are `nil`, and raises an error for missing required fields or unknown field names.
 
-- Uses the supplied value when a field is present.
-- Evaluates the default expression when a field is nil.
-- Raises an error when a required field is missing.
-- Raises an error when the table contains an unknown field.
-- Does not perform runtime type conversion or type checking for field values.
-
-The constructor returns a table with the declared fields and the struct's metatable. It does not create a separate native allocation.
+The constructor does not perform runtime type conversion or type checking. It creates a Luau table with the struct's metatable. It does not allocate native memory.
 
 ### Constructor shorthand
 
@@ -292,17 +205,17 @@ For a declared struct, this:
 local point = new Vec2 {x = 4, y = 9}
 ~~~
 
-becomes the regular Luau call:
+is rewritten as a regular Luau constructor call:
 
 ~~~lua
 local point = Vec2.new({x = 4, y = 9})
 ~~~
 
-The shorthand requires a known struct name followed by a table constructor. Braces are matched, so nested tables can be used. Whitespace and comments are allowed between new, the struct name, and the opening brace.
+The shorthand requires a known struct name followed by a table constructor. Nested table constructors are supported.
 
-## Use structs with FFI
+## Use structs and enums with FFI
 
-Struct declarations can also provide the C definitions used by an FFI import:
+When an FFI import appears in a source file, the transpiler supplies C declarations for its struct and enum types to the Clang header parser.
 
 ~~~lua
 struct Vec2
@@ -320,13 +233,30 @@ local result = geometry.scale_vec2(new Vec2 {x = 3, y = 4}, 2)
 print(result.x, result.y)
 ~~~
 
-Use the same struct name and field layout as the native library expects. Do not declare the same C struct a second time in headerSource or in an included header.
+The native library must use the same struct name, field order, field types, and layout. Do not define the same struct again in `headerSource` or an included header.
 
-The struct declaration gives the FFI the field definitions; the function signatures still need to be declared through headerSource or headers. See the [FFI guide](/docs/ffi) for function calls, pointers, and callbacks.
+The transpiler declaration provides C struct definitions and Luau constructors. The C function declarations still come from `headerSource` or the included headers. See [FFI](/docs/ffi) for ABI support and limitations.
+
+## Import a native library during project preparation
+
+Use the build-time `import()` function to tell Infrared which native dependency to build:
+
+~~~lua
+local image = import("github.com/nothings/stb", {
+    header_only = true,
+    headers = {"stb_image.h"},
+    include_dirs = {"."},
+    defines = {"STB_IMAGE_IMPLEMENTATION"},
+})
+~~~
+
+This is different from the `ffi import` declaration. `import()` builds or stages the dependency before Luau compilation. The build step rewrites it to an FFI import that loads the staged library at runtime.
+
+The full set of native build options is documented in [Projects and native imports](/docs/projects).
 
 ## Comments and strings
 
-The transpiler leaves ordinary comments and strings alone. These are examples of text that are not treated as declarations:
+The transpiler ignores ordinary comments, quoted strings, and long-bracket strings when searching for declarations:
 
 ~~~lua
 -- ffi import ignored from "missing.so" {}
@@ -334,15 +264,13 @@ The transpiler leaves ordinary comments and strings alone. These are examples of
 local example = 'ffi import alsoIgnored from "missing.so" {}'
 local text = [[
 struct NotADeclaration
-    value: mystery
+    value: unknown
 end
 ]]
 ~~~
 
-Comments can also appear between FFI import tokens and in struct field lines.
+## Errors to check
 
-## Errors to watch for
+A declaration is rejected when it has a malformed import, an invalid or duplicate struct or enum name, a duplicate struct field or enum member, an unsupported field type, an empty struct or enum, or a missing closing `end`.
 
-A declaration is rejected when it has a malformed import, invalid or missing struct or enum name, duplicate type or enum member, duplicate struct field, unsupported field type, empty struct or enum, missing end, an enum value outside the signed 32-bit range, or a by-value nested struct declared after the struct that uses it. Enum initializers must be valid signed 32-bit integer constant expressions. Interpolated strings reject empty or unmatched braces, and null-coalescing expressions require both operands.
-
-For FFI imports, make sure the library path is quoted and the options braces are present. For struct fields, check the type spelling and array length. Defaults must be valid Luau expressions.
+By-value nested structs must be declared before the struct that contains them. Enum initializers must stay within the signed 32-bit range. Interpolated strings reject empty or unmatched braces. Null coalescing requires a value on both sides.

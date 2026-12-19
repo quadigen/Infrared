@@ -14,7 +14,21 @@ func (Skia) NewCanvas(width, height int) (*SkiaCanvas, error) {
 	return nil, errSkiaUnavailable
 }
 
+func (Skia) LoadImage(path string) (*SkiaImage, error) {
+	return nil, errSkiaUnavailable
+}
+
+func (Skia) DecodeImage(encoded string) (*SkiaImage, error) {
+	return nil, errSkiaUnavailable
+}
+
+func (Skia) NewPath() (*SkiaPath, error) {
+	return nil, errSkiaUnavailable
+}
+
 type SkiaCanvas struct{}
+type SkiaImage struct{}
+type SkiaPath struct{}
 
 func (*SkiaCanvas) pixelsForSDL() (int, int, []byte, error) {
 	return 0, 0, nil, errSkiaUnavailable

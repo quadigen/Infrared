@@ -1,49 +1,220 @@
 ---
 title: Skia
-description: Luau API for drawing with raster canvases and saving PNG images.
+description: Draw shapes, paths, images, gradients, and text with CPU-rasterized Skia canvases.
 ---
 
-The @infrared/skia library creates CPU-raster canvases. You can draw shapes on a canvas, save it as a PNG, or display it through an SDL renderer.
+The `@infrared/skia` module provides CPU-rasterized drawing through Skia. You can save canvases as PNG files, encode them as bytes, or display them in an SDL renderer.
 
-## Create and draw on a canvas
+## Create a canvas
 
 ~~~lua
 local skia = require("@infrared/skia")
 
 skia.init()
+
 local canvas = skia.newCanvas(640, 360)
 canvas:clear(24, 26, 32, 255)
 canvas:drawRect(40, 40, 180, 100, 230, 80, 90, 255)
 canvas:drawCircle(320, 180, 60, 70, 160, 240, 255)
-
 canvas:savePNG("output.png")
 canvas:release()
 ~~~
 
-Colors are supplied as red, green, blue, and alpha values from 0 to 255.
+Colors are red, green, blue, and alpha components from 0 to 255. Coordinates, dimensions, and stroke sizes are floating-point pixel values. The origin is at the top-left of the canvas.
 
-## Library functions
-
-| Function | Description |
-| --- | --- |
-| init() | Initializes Skia. |
-| newCanvas(width, height) | Creates a new raster canvas. |
-
-## Canvas methods
+## Shapes and strokes
 
 | Method | Description |
 | --- | --- |
-| clear(r, g, b, a) | Fills the canvas with a color. |
-| drawRect(x, y, width, height, r, g, b, a) | Draws a filled rectangle. |
-| drawCircle(x, y, radius, r, g, b, a) | Draws a filled circle. |
-| width() | Returns the canvas width. |
-| height() | Returns the canvas height. |
-| encodePNG() | Returns the canvas as PNG data. |
-| savePNG(path) | Saves the canvas to a PNG file. |
-| release() | Releases the canvas resources. |
-| isReleased() | Returns whether the canvas has been released. |
+| `clear(r, g, b, a)` | Replaces the canvas contents with a color. |
+| `drawColor(r, g, b, a)` | Composites a color over the current canvas. |
+| `drawRect(x, y, w, h, r, g, b, a)` | Draws a filled rectangle. |
+| `drawRectStroke(x, y, w, h, stroke, r, g, b, a)` | Draws a rectangle outline. |
+| `drawRoundedRect(rect, rx, ry, r, g, b, a)` | Draws a rounded rectangle. |
+| `drawCircle(x, y, radius, r, g, b, a)` | Draws a filled circle. |
+| `drawCircleStroke(x, y, radius, stroke, r, g, b, a)` | Draws a circle outline. |
+| `drawOval(x, y, w, h, r, g, b, a)` | Draws an oval. |
+| `drawEllipse(center, radiusX, radiusY, r, g, b, a)` | Draws an ellipse around a point. |
+| `drawLine(x1, y1, x2, y2, r, g, b, a)` | Draws a line with a default stroke width. |
+| `drawLineWidth(x1, y1, x2, y2, stroke, r, g, b, a)` | Draws a line with a custom stroke width. |
+| `drawArc(center, radius, startAngle, sweepAngle, r, g, b, a)` | Draws an arc. Angles are in degrees. |
+| `drawBezierCurve(p0, p1, p2, p3, r, g, b, a)` | Draws a cubic Bezier curve. |
+| `drawPolygon(points, r, g, b, a)` | Draws a filled polygon from an array of point tables. |
+| `drawLinearGradientRect(...)` | Fills a rectangle with a two-color linear gradient. |
+| `drawShadowRoundedRect(...)` | Draws a blurred rounded-rectangle shadow with an offset. |
 
-## Display the canvas with SDL
+A rectangle table uses `left`, `top`, `right`, and `bottom` fields. A point table uses `x` and `y`.
+
+~~~lua
+canvas:drawRoundedRect({
+    left = 30,
+    top = 30,
+    right = 260,
+    bottom = 140,
+}, 14, 14, 70, 120, 210, 255)
+
+canvas:drawPolygon({
+    {x = 340, y = 40},
+    {x = 440, y = 130},
+    {x = 360, y = 190},
+}, 245, 170, 70, 255)
+~~~
+
+## Paths
+
+Paths let you build and reuse more complex geometry.
+
+~~~lua
+local path = skia.newPath()
+
+path:moveTo(40, 40)
+path:lineTo(220, 40)
+path:quadTo(260, 40, 260, 100)
+path:cubicTo(260, 160, 180, 180, 120, 140)
+path:close()
+
+canvas:drawPath(path, 80, 180, 240, 255)
+canvas:drawPathStroke(path, 3, 255, 255, 255, 255)
+
+print(path:pointCount())
+print(path:contains(120, 100))
+
+path:release()
+~~~
+
+Path methods:
+
+| Method | Description |
+| --- | --- |
+| `moveTo(x, y)` | Starts a new contour at a point. |
+| `lineTo(x, y)` | Adds a line segment. |
+| `quadTo(cx, cy, x, y)` | Adds a quadratic curve. |
+| `cubicTo(cx1, cy1, cx2, cy2, x, y)` | Adds a cubic curve. |
+| `close()` | Closes the current contour. |
+| `addRect(x, y, width, height)` | Adds a rectangle. |
+| `addCircle(x, y, radius)` | Adds a circle. |
+| `reset()` | Clears the path. |
+| `contains(x, y)` | Tests whether a point is inside the path. |
+| `pointCount()` | Returns the number of path points. |
+| `isReleased()` | Checks whether the path was released. |
+| `release()` | Releases path resources. |
+
+## Images
+
+Load an image from disk or decode encoded image bytes supplied as a Luau string.
+
+~~~lua
+local image = skia.loadImage("assets/photo.png")
+print(image:width(), image:height())
+
+canvas:drawImage(image, 20, 20)
+canvas:drawImageRect(
+    image,
+    0, 0, image:width(), image:height(),
+    200, 40, 320, 180
+)
+
+image:savePNG("image-copy.png")
+image:release()
+~~~
+
+`skia.decodeImage(encodedBytes)` decodes an image that is already in memory. An image exposes `width()`, `height()`, `encodePNG()`, `savePNG(path)`, `isReleased()`, and `release()`.
+
+`loadImage(path)` reads from the host filesystem. To load an image that was packaged into an executable, read its bytes with `@infrared/embed` and pass them to `decodeImage()`:
+
+~~~lua
+local embedded = require("@infrared/embed")
+local skia = require("@infrared/skia")
+
+local imageBytes = embedded.readFile("textures/photo.png")
+local image = skia.decodeImage(imageBytes)
+canvas:drawImage(image, 20, 20)
+image:release()
+~~~
+
+## Text
+
+`drawText(text, x, y, r, g, b, a)` draws using the default 24-pixel font. The y-coordinate is the text baseline.
+
+~~~lua
+canvas:drawText("Hello Skia", 24, 48, 240, 240, 245, 255)
+canvas:drawTextSize("Large text", 24, 100, 36, 240, 180, 90, 255)
+
+local width = canvas:measureText("Measure me", 20)
+print("Text width:", width)
+~~~
+
+`measureText(text, size)` returns the measured width in pixels. `drawTextSize()` lets you select the font size.
+
+## Canvas state, transforms, and clipping
+
+Canvas state is stack-based. Save the current state before changing its transform or clip, then restore it when finished.
+
+~~~lua
+canvas:save()
+canvas:translate(320, 180)
+canvas:rotate(25)
+canvas:scale(1.25, 1.25)
+
+canvas:drawRoundedRect({
+    left = -60,
+    top = -30,
+    right = 60,
+    bottom = 30,
+}, 12, 12, 240, 160, 80, 255)
+
+canvas:restore()
+~~~
+
+| Method | Description |
+| --- | --- |
+| `save()` | Pushes the current canvas state. |
+| `restore()` | Restores the previous state. |
+| `saveCount()` | Returns the current save stack depth. |
+| `restoreToCount(count)` | Restores to a previous save count. |
+| `saveLayerAlpha(x, y, w, h, alpha)` | Creates an offscreen layer with an opacity value and returns its save count. |
+| `translate(x, y)` | Translates the canvas. |
+| `scale(x, y)` | Scales the canvas. |
+| `rotate(degrees)` | Rotates around the current origin. |
+| `rotateAt(degrees, centerX, centerY)` | Rotates around a specified point. |
+| `resetMatrix()` | Resets the current transformation matrix. |
+| `clipRect(x, y, w, h)` | Clips drawing to a rectangle. |
+| `clipRoundedRect(x, y, w, h, radius)` | Clips drawing to a rounded rectangle. |
+
+Use the save count returned from `saveLayerAlpha()` with `restoreToCount()` to composite the offscreen layer.
+
+## Gradients and shadows
+
+~~~lua
+canvas:drawLinearGradientRect(
+    20, 200, 280, 100,
+    20, 200, 300, 300,
+    30, 70, 140, 255,
+    120, 70, 190, 255
+)
+
+canvas:drawShadowRoundedRect(
+    340, 210, 220, 100,
+    14, 0, 8, 18,
+    0, 0, 0, 140
+)
+~~~
+
+The gradient arguments are destination rectangle, gradient start and end points, start RGBA, and end RGBA. The shadow arguments are rectangle position and dimensions, corner radius, shadow offset, blur amount, and shadow RGBA.
+
+## Canvas dimensions and PNG output
+
+| Method | Description |
+| --- | --- |
+| `width()` / `height()` | Returns the canvas dimensions. |
+| `encodePNG()` | Returns the canvas as PNG bytes. |
+| `savePNG(path)` | Writes the canvas to a PNG file. |
+| `isReleased()` | Checks whether the canvas was released. |
+| `release()` | Releases the canvas resources. |
+
+Call `release()` on canvases, paths, and images when they are no longer needed.
+
+## Display a Skia canvas with SDL
 
 ~~~lua
 local sdl = require("@infrared/sdl")
@@ -56,7 +227,12 @@ local renderer = window:createRenderer()
 local canvas = skia.newCanvas(960, 540)
 
 canvas:clear(24, 26, 32, 255)
-canvas:drawCircle(480, 270, 100, 230, 80, 90, 255)
+canvas:drawLinearGradientRect(
+    0, 0, 960, 540,
+    0, 0, 960, 540,
+    22, 30, 48, 255,
+    90, 40, 80, 255
+)
 
 renderer:drawSkia(canvas)
 renderer:present()
@@ -67,8 +243,8 @@ window:destroy()
 sdl.quit()
 ~~~
 
-drawSkia copies the canvas pixels into the SDL renderer. The canvas is CPU-rasterized; it does not share a GPU device with SDL or Vulkan.
+`drawSkia(canvas)` uploads the canvas pixels to an SDL streaming texture and draws that texture to the renderer. This copies CPU-rasterized pixels. The canvas does not share a GPU device with SDL or Vulkan.
 
 ## Platform support
 
-Skia is available on the current desktop targets where the matching SkiaSharp library is present. The Android build does not include an Android SkiaSharp library, so creating or drawing a canvas returns an unsupported-platform error.
+Skia uses the matching SkiaSharp native library on desktop targets. The current Android runtime does not bundle the Android SkiaSharp library. Canvas, image, and path creation therefore return an unavailable-platform error on Android.

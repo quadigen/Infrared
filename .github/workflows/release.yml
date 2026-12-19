@@ -1,0 +1,200 @@
+name: Publish Infrared runtime releases
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-amd64
+            runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            build_tags: goffi_cgo_dl
+            shell: bash
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            goos: linux
+            goarch: arm64
+            build_tags: goffi_cgo_dl
+            shell: bash
+          - platform: windows-amd64
+            runner: windows-latest
+            goos: windows
+            goarch: amd64
+            build_tags: ""
+            shell: msys2 {0}
+            msystem: UCRT64
+            msys_packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang
+          - platform: windows-arm64
+            runner: windows-11-arm
+            goos: windows
+            goarch: arm64
+            build_tags: ""
+            shell: msys2 {0}
+            msystem: CLANGARM64
+            msys_packages: mingw-w64-clang-aarch64-clang
+          - platform: macos-amd64
+            runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            build_tags: ""
+            shell: bash
+          - platform: macos-arm64
+            runner: macos-latest
+            goos: darwin
+            goarch: arm64
+            build_tags: ""
+            shell: bash
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential clang binutils
+
+      - name: Install macOS Vulkan dependency
+        if: runner.os == 'macOS'
+        run: |
+          brew install molten-vk
+          echo "CGO_LDFLAGS=-L$(brew --prefix molten-vk)/lib ${CGO_LDFLAGS:-}" >> "$GITHUB_ENV"
+
+      - name: Install Windows C/C++ toolchain
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          path-type: inherit
+          update: true
+          install: ${{ matrix.msys_packages }}
+
+      - name: Build runtime and stage native libraries
+        shell: ${{ matrix.shell }}
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          BUILD_TAGS: ${{ matrix.build_tags }}
+          CGO_ENABLED: "1"
+        run: bash .github/scripts/build-runtime.sh
+
+      - name: Package runtime
+        shell: ${{ matrix.shell }}
+        run: bash .github/scripts/package-runtime.sh ${{ matrix.platform }}
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-${{ matrix.platform }}
+          path: infrared-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    name: Build Android arm64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android NDK
+        run: sdkmanager "ndk;27.2.12479018"
+
+      - name: Build and package Android runtime
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/27.2.12479018"
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
+          export ANDROID_NDK_CC="$toolchain/aarch64-linux-android24-clang"
+          cc_wrapper="$RUNNER_TEMP/android-arm64-cc"
+          cat > "$cc_wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          args=()
+          for arg in "$@"; do
+            if [ "$arg" != "-mfpu=vfp" ]; then
+              args+=("$arg")
+            fi
+          done
+          exec "$ANDROID_NDK_CC" "${args[@]}"
+          EOF
+          chmod +x "$cc_wrapper"
+          export CC="$cc_wrapper"
+          export CXX="$toolchain/aarch64-linux-android24-clang++"
+
+          mkdir -p dist
+          go build -trimpath -o dist/infrared .
+          bash .github/scripts/package-runtime.sh android-arm64
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-android-arm64
+          path: infrared-android-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish GitHub release
+    needs:
+      - desktop
+      - android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download runtime archives
+        uses: actions/download-artifact@v7
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: sha256sum infrared-*.tar.gz > SHA256SUMS
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Infrared $TAG" \
+              --generate-notes
+          fi

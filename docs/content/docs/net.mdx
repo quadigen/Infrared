@@ -1,9 +1,9 @@
 ---
 title: Networking
-description: HTTP requests and WebSocket connections from Luau.
+description: Send HTTP requests and connect to WebSocket servers from Luau.
 ---
 
-The `@infrared/net` module provides synchronous HTTP requests and WebSocket client connections.
+The `@infrared/net` module provides HTTP requests and WebSocket client connections. The API is synchronous, so a request or read blocks the calling Luau coroutine until the operation completes or times out.
 
 ## HTTP requests
 
@@ -19,29 +19,29 @@ print(response.body)
 print(response.headers["Content-Type"])
 ~~~
 
-The response is a table with these fields:
+A response contains:
 
 | Field | Description |
 | --- | --- |
-| statusCode | HTTP status code. |
-| status | HTTP status text, such as `200 OK`. |
-| ok | True when the status code is in the 2xx range. |
-| body | Response body as a string. |
-| headers | Response headers as a string-to-string table. |
+| `statusCode` | Numeric HTTP status code. |
+| `status` | HTTP status text, such as `200 OK`. |
+| `ok` | `true` when the status code is in the 2xx range. |
+| `body` | Response body as a string. |
+| `headers` | Response headers as a string-to-string table. |
 
-Non-2xx HTTP responses are returned normally. Check `response.ok` or `response.statusCode`; network failures and invalid requests return errors.
+Non-2xx responses are returned normally. Check `response.ok` or `response.statusCode` to handle them. Network failures, invalid requests, and response bodies that exceed the size limit return errors.
 
-## HTTP functions
+## HTTP methods
 
 | Function | Description |
 | --- | --- |
-| get(url) | Sends a GET request. |
-| post(url, body) | Sends a POST request. |
-| put(url, body) | Sends a PUT request. |
-| delete(url) | Sends a DELETE request. |
-| request(method, url, body) | Sends a request with the given method and body. |
-| requestWithHeaders(method, url, body, headers) | Sends a request with custom headers. |
-| close() | Closes idle HTTP connections. |
+| `get(url)` | Sends a GET request. |
+| `post(url, body)` | Sends a POST request. |
+| `put(url, body)` | Sends a PUT request. |
+| `delete(url)` | Sends a DELETE request. |
+| `request(method, url, body)` | Sends a request with the specified HTTP method and body. |
+| `requestWithHeaders(method, url, body, headers)` | Sends a request with custom headers. |
+| `close()` | Closes idle HTTP connections. |
 
 ~~~lua
 local response = net.requestWithHeaders(
@@ -50,48 +50,67 @@ local response = net.requestWithHeaders(
     '{"message":"hello"}',
     {
         ["Content-Type"] = "application/json",
-        ["Authorization"] = "Bearer token"
+        ["Authorization"] = "Bearer token",
     }
 )
+
+if response.ok then
+    print(response.body)
+else
+    warn("Request failed:", response.statusCode)
+end
 ~~~
 
-Requests use a 30-second timeout. Request and response bodies are limited to 16 MiB. Only `http://` and `https://` URLs are accepted.
+Only `http://` and `https://` URLs are accepted. Requests use a 30-second timeout. Request and response bodies are limited to 16 MiB.
 
-## WebSockets
+## WebSocket connections
 
-Infrared supports WebSocket client connections. Use `connect(url)` for a public endpoint or `connectWithHeaders(url, headers)` when the server requires handshake headers:
+Use `connect()` for a server that does not need extra handshake headers, or `connectWithHeaders()` when the server requires authentication or other headers.
 
 ~~~lua
 local socket = net.connectWithHeaders("wss://example.com/socket", {
-    ["Authorization"] = "Bearer token"
+    ["Authorization"] = "Bearer token",
 })
 
-socket:write("hello")
+socket:writeText("hello")
 
-local messageType, message = socket:readMessageWithTimeout(5000)
-print(messageType, message)
+local kind, message = socket:readMessageWithTimeout(5000)
+if message then
+    print(kind, message)
+end
 
-socket:setReadLimit(1024 * 1024)
 socket:ping()
 socket:closeWithStatus(1000, "finished")
 ~~~
 
-| Connection function | Description |
-| --- | --- |
-| connect(url) | Connects to a WebSocket server. |
-| connectWithHeaders(url, headers) | Connects with additional HTTP handshake headers. |
+Connection functions:
 
-| Connection method | Description |
+| Function | Description |
 | --- | --- |
-| read() | Reads the next message and returns its payload as a string. |
-| readMessage() | Returns the message type (`text` or `binary`) and payload. |
-| readMessageWithTimeout(milliseconds) | Reads with the given timeout. Zero waits indefinitely. |
-| setReadLimit(bytes) | Sets a maximum incoming message size, up to 16 MiB. |
-| write(message) | Sends a text message. |
-| writeText(message) | Sends a text message. |
-| writeBinary(bytes) | Sends a binary message. |
-| ping() | Sends a WebSocket ping. |
-| close() | Closes the connection normally. |
-| closeWithStatus(code, reason) | Closes with a WebSocket close status and optional reason (up to 123 bytes). |
+| `connect(url)` | Opens a WebSocket connection. |
+| `connectWithHeaders(url, headers)` | Opens a connection with HTTP handshake headers. |
 
-WebSocket connections use a 30-second handshake timeout and a default 16 MiB incoming-message limit. Reads, writes, and pings are synchronous; reads default to a 60-second timeout. `readMessageWithTimeout(0)` waits indefinitely. These operations block the calling Luau coroutine and do not dispatch callbacks from background goroutines. Only `ws://` and `wss://` URLs are accepted.
+Connection methods:
+
+| Method | Description |
+| --- | --- |
+| `read()` | Reads a message and returns its payload as a string. |
+| `readMessage()` | Returns the message type (`text` or `binary`) and payload. |
+| `readMessageWithTimeout(milliseconds)` | Reads with a custom timeout. Zero waits indefinitely. |
+| `setReadLimit(bytes)` | Sets the maximum incoming message size, up to 16 MiB. |
+| `write(message)` | Sends a text message. |
+| `writeText(message)` | Sends a text message. |
+| `writeBinary(bytes)` | Sends a binary message. |
+| `ping()` | Sends a WebSocket ping. |
+| `close()` | Closes the connection normally. |
+| `closeWithStatus(code, reason)` | Closes with a WebSocket status code and optional reason. |
+
+WebSocket connections use a 30-second handshake timeout and a default 16 MiB incoming-message limit. Reads use a 60-second timeout unless you call `readMessageWithTimeout()`. A zero timeout waits indefinitely. Writes and pings use a 60-second timeout. Close reasons are limited to 123 bytes.
+
+Only `ws://` and `wss://` URLs are accepted. Reads, writes, and pings are synchronous and block the calling Luau coroutine. They do not dispatch callbacks from background goroutines.
+
+## Schedule network work
+
+Because requests are synchronous, a slow request pauses the current Luau task until it completes or times out. Use `task.spawn()` to keep the rest of your cooperative task flow organized, but remember that this does not make the HTTP or WebSocket operation run in parallel.
+
+See the [Task Scheduler guide](/docs/task) for coroutine scheduling.
