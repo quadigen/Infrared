@@ -20,19 +20,16 @@ jobs:
             goos: linux
             goarch: amd64
             build_tags: goffi_cgo_dl
-            shell: bash
           - platform: linux-arm64
             runner: ubuntu-24.04-arm
             goos: linux
             goarch: arm64
             build_tags: goffi_cgo_dl
-            shell: bash
           - platform: windows-amd64
             runner: windows-latest
             goos: windows
             goarch: amd64
             build_tags: ""
-            shell: msys2 {0}
             msystem: UCRT64
             msys_packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang
           - platform: windows-arm64
@@ -40,7 +37,6 @@ jobs:
             goos: windows
             goarch: arm64
             build_tags: ""
-            shell: msys2 {0}
             msystem: CLANGARM64
             msys_packages: mingw-w64-clang-aarch64-clang
           - platform: macos-amd64
@@ -48,13 +44,11 @@ jobs:
             goos: darwin
             goarch: amd64
             build_tags: ""
-            shell: bash
           - platform: macos-arm64
             runner: macos-latest
             goos: darwin
             goarch: arm64
             build_tags: ""
-            shell: bash
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out source
@@ -87,8 +81,9 @@ jobs:
           update: true
           install: ${{ matrix.msys_packages }}
 
-      - name: Build runtime and stage native libraries
-        shell: ${{ matrix.shell }}
+      - name: Build runtime and stage native libraries (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -96,8 +91,24 @@ jobs:
           CGO_ENABLED: "1"
         run: bash .github/scripts/build-runtime.sh
 
-      - name: Package runtime
-        shell: ${{ matrix.shell }}
+      - name: Build runtime and stage native libraries (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          BUILD_TAGS: ${{ matrix.build_tags }}
+          CGO_ENABLED: "1"
+        run: bash .github/scripts/build-runtime.sh
+
+      - name: Package runtime (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash .github/scripts/package-runtime.sh ${{ matrix.platform }}
+
+      - name: Package runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
         run: bash .github/scripts/package-runtime.sh ${{ matrix.platform }}
 
       - name: Upload release archive
