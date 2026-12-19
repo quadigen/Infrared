@@ -4,13 +4,15 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Zyko0/go-sdl3/sdl"
 )
 
 var (
-	sdlLoadOnce sync.Once
-	sdlLoadErr  error
+	sdlLoadOnce         sync.Once
+	sdlLoadErr          error
+	sdlVideoInitialized atomic.Bool
 )
 
 func ensureSDLLibrary() error {
@@ -60,14 +62,37 @@ func (SDL) Init(flags ...uint32) error {
 	if len(flags) > 0 {
 		value = sdl.InitFlags(flags[0])
 	}
-	return sdl.Init(value)
+	if err := sdl.Init(value); err != nil {
+		return err
+	}
+	if value&sdl.INIT_VIDEO != 0 {
+		sdlVideoInitialized.Store(true)
+	}
+	return nil
 }
 
 func (SDL) InitVideo() error {
 	if err := ensureSDLLibrary(); err != nil {
 		return err
 	}
-	return sdl.Init(sdl.INIT_VIDEO)
+	if err := sdl.Init(sdl.INIT_VIDEO); err != nil {
+		return err
+	}
+	sdlVideoInitialized.Store(true)
+	return nil
+}
+
+// PumpEvents updates SDL's internal event queue without consuming events.
+// PollEvent and PollEvents remain responsible for retrieving queued events.
+func (SDL) PumpEvents() error {
+	if runtime.GOOS == "android" || !sdlVideoInitialized.Load() {
+		return nil
+	}
+	if err := ensureSDLLibrary(); err != nil {
+		return err
+	}
+	sdl.PumpEvents()
+	return nil
 }
 
 func (SDL) InitAudio() error {
@@ -82,6 +107,7 @@ func (SDL) Quit() error {
 		return err
 	}
 	sdl.Quit()
+	sdlVideoInitialized.Store(false)
 	return nil
 }
 

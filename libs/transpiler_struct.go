@@ -39,10 +39,14 @@ var transpilerLuauKeywords = map[string]bool{
 	"while": true,
 }
 
-// parseTranspilerStructs finds top-level Alloy-style struct blocks while
-// ignoring comments and strings. The returned C declarations are supplied to
-// Clang by the FFI import transpilation pass.
+// parseTranspilerStructs finds Alloy-style struct blocks while ignoring
+// comments and strings. The returned C declarations are supplied to Clang by
+// the FFI import transpilation pass.
 func parseTranspilerStructs(source string) ([]transpilerStruct, map[string]bool, string, error) {
+	return parseTranspilerStructsWithEnums(source, nil)
+}
+
+func parseTranspilerStructsWithEnums(source string, knownEnums map[string]bool) ([]transpilerStruct, map[string]bool, string, error) {
 	var declarations []transpilerStruct
 	known := make(map[string]bool)
 
@@ -65,9 +69,7 @@ func parseTranspilerStructs(source string) ([]transpilerStruct, map[string]bool,
 			continue
 		}
 
-		if isIdentifierStart(source[i]) && hasWordAt(source, i, "struct") &&
-			(i == 0 || (!isIdentifierPart(source[i-1]) && source[i-1] != '.')) &&
-			(i+len("struct") == len(source) || !isIdentifierPart(source[i+len("struct")])) {
+		if isIdentifierStart(source[i]) && isTranspilerDeclarationStart(source, i, "struct") {
 			declaration, err := parseTranspilerStruct(source, i)
 			if err != nil {
 				return nil, nil, "", err
@@ -87,7 +89,7 @@ func parseTranspilerStructs(source string) ([]transpilerStruct, map[string]bool,
 	for i := range declarations {
 		for j := range declarations[i].fields {
 			field := &declarations[i].fields[j]
-			cType, arraySuffix, referenced, pointer, err := transpilerCFieldType(field.sourceType, known)
+			cType, arraySuffix, referenced, pointer, err := transpilerCFieldType(field.sourceType, known, knownEnums)
 			if err != nil {
 				return nil, nil, "", fmt.Errorf("struct %s field %s: %w", declarations[i].name, field.name, err)
 			}
@@ -236,7 +238,7 @@ func stripTranspilerLineComment(line string) string {
 	return line
 }
 
-func transpilerCFieldType(sourceType string, known map[string]bool) (cType, arraySuffix, referenced string, pointer bool, err error) {
+func transpilerCFieldType(sourceType string, known, knownEnums map[string]bool) (cType, arraySuffix, referenced string, pointer bool, err error) {
 	value := strings.TrimSpace(sourceType)
 	if open := strings.LastIndexByte(value, '['); open >= 0 && strings.HasSuffix(value, "]") {
 		count, parseErr := strconv.Atoi(value[open+1 : len(value)-1])
@@ -282,11 +284,24 @@ func transpilerCFieldType(sourceType string, known map[string]bool) (cType, arra
 		return mapped, arraySuffix, "", pointer, nil
 	}
 
+	if knownEnums[value] {
+		if pointer {
+			if arraySuffix != "" {
+				return "", "", "", false, fmt.Errorf("fixed arrays of pointer fields are not supported yet")
+			}
+			return value + " *", "", "", true, nil
+		}
+		return value, arraySuffix, "", false, nil
+	}
+
 	if !validTranspilerIdentifier(value) || !known[value] {
-		return "", "", "", false, fmt.Errorf("unsupported field type %q; use a supported scalar, pointer, fixed array, or previously declared struct", sourceType)
+		return "", "", "", false, fmt.Errorf("unsupported field type %q; use a supported scalar, enum, pointer, fixed array, or previously declared struct", sourceType)
 	}
 	if pointer {
-		return value + " *", arraySuffix, value, true, nil
+		if arraySuffix != "" {
+			return "", "", "", false, fmt.Errorf("fixed arrays of pointer fields are not supported yet")
+		}
+		return value + " *", "", value, true, nil
 	}
 	return value, arraySuffix, value, false, nil
 }

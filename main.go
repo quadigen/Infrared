@@ -6,7 +6,10 @@ import (
 	"infrared/bundle"
 	"infrared/libs"
 	"infrared/linker"
+	"infrared/modulefs"
+	"infrared/network"
 	"infrared/processor"
+	"infrared/scheduler"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/Leoj030/go-luau/luau"
 	"github.com/Leoj030/go-luau/vm"
 )
 
@@ -35,12 +39,25 @@ func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, native
 	if modules == nil {
 		modules = os.DirFS(".")
 	}
+	modules = modulefs.OptimizeLuauModules(modules)
 	registry := processor.NewRegistry()
 
+	if err := processor.RegisterUserdata[*libs.FileWatcher](registry, v, "FileWatcher"); err != nil {
+		return err
+	}
 	if err := processor.RegisterUserdata[*libs.SDLWindow](registry, v, "SDLWindow"); err != nil {
 		return err
 	}
 	if err := processor.RegisterUserdata[*libs.SDLRenderer](registry, v, "SDLRenderer"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.AudioEngine](registry, v, "AudioEngine"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.AudioSound](registry, v, "AudioSound"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*network.WebSocket](registry, v, "WebSocket"); err != nil {
 		return err
 	}
 	if err := processor.RegisterUserdata[*libs.SkiaCanvas](registry, v, "SkiaCanvas"); err != nil {
@@ -77,6 +94,12 @@ func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, native
 	if err := registry.Register("@infrared/fs", &libs.FileSystem{}); err != nil {
 		return err
 	}
+	if err := registry.Register("@infrared/net", network.NewClient()); err != nil {
+		return err
+	}
+	if err := registry.Register("@infrared/audio", libs.NewAudioLibrary(assets)); err != nil {
+		return err
+	}
 	if err := registry.Register("@infrared/sdl", libs.SdlLib()); err != nil {
 		return err
 	}
@@ -93,7 +116,44 @@ func InstallRequireWithNativeImage(v *vm.VM, modules fs.FS, assets fs.FS, native
 		return err
 	}
 
-	return registry.InstallWithRequire(v, modules)
+	if err := registry.InstallWithRequire(v, modules); err != nil {
+		return err
+	}
+	return scheduler.InstallWithEventPump(v.State(), libs.SdlLib().PumpEvents)
+}
+
+func runSandboxedBytecode(state *luau.State, bytecode []byte, chunkName string) error {
+	thread, err := state.NewThread()
+	if err != nil {
+		return err
+	}
+	defer thread.Close()
+
+	thread.SandboxThread()
+	if err := thread.Load(bytecode, chunkName); err != nil {
+		return err
+	}
+	_, done, err := thread.ResumeN(0)
+	if err != nil {
+		return err
+	}
+	if !done {
+		return fmt.Errorf("script %q yielded outside the task scheduler", chunkName)
+	}
+	return nil
+}
+
+func compileRuntimeScript(source string) ([]byte, error) {
+	transpiled, err := libs.TranspileFFI(source)
+	if err != nil {
+		return nil, err
+	}
+	wrapped := scheduler.WrapSource(transpiled)
+	bytecode, err := luau.Compile("--!optimize 2\n" + wrapped)
+	if err != nil {
+		return nil, fmt.Errorf("compile scheduled Luau: %w", err)
+	}
+	return bytecode, nil
 }
 
 func runBundle(path string, args []string) error {
@@ -139,12 +199,8 @@ func runBundledExecutable(executable *bundle.Executable, args []string) error {
 		return err
 	}
 
-	state := v.State()
-	if err := state.Load(executable.Runtime, "@"+string(entryPoint)); err != nil {
-		return err
-	}
-	_, err = state.Call()
-	return err
+	v.Sandbox()
+	return runSandboxedBytecode(v.State(), executable.Runtime, "@"+string(entryPoint))
 }
 
 func buildBundle(scriptPath, outputPath, assetDirectory, nativeArchivePath string) error {
@@ -156,7 +212,7 @@ func buildBundle(scriptPath, outputPath, assetDirectory, nativeArchivePath strin
 	if err != nil {
 		return fmt.Errorf("read Luau source: %w", err)
 	}
-	bytecode, err := libs.CompileFFI(string(source))
+	bytecode, err := compileRuntimeScript(string(source))
 	if err != nil {
 		return fmt.Errorf("compile Luau source: %w", err)
 	}
@@ -372,6 +428,8 @@ func scriptFileSystem(inputPath string, bytecode bool) (fs.FS, string, error) {
 }
 
 func main() {
+	runtime.LockOSThread()
+
 	if executablePath, err := os.Executable(); err == nil {
 		if embedded, openErr := bundle.Open(executablePath); openErr == nil {
 			runErr := runBundledExecutable(embedded, os.Args[1:])
@@ -459,7 +517,7 @@ func main() {
 	}
 
 	if compileMode {
-		bytecode, err := libs.CompileFFI(string(code))
+		bytecode, err := compileRuntimeScript(string(code))
 		if err != nil {
 			panic(err)
 		}
@@ -499,20 +557,17 @@ func main() {
 	if err := InstallRequireWithFileSystem(v, moduleFS, nil); err != nil {
 		panic(err)
 	}
+	v.Sandbox()
 
 	bytecode := code
 	if !bytecodeMode {
-		bytecode, err = libs.CompileFFI(string(code))
+		bytecode, err = compileRuntimeScript(string(code))
 		if err != nil {
 			panic(err)
 		}
 	}
 
-	state := v.State()
-	if err := state.Load(bytecode, "@"+chunkName); err != nil {
-		panic(err)
-	}
-	if _, err := state.Call(); err != nil {
+	if err := runSandboxedBytecode(v.State(), bytecode, "@"+chunkName); err != nil {
 		panic(err)
 	}
 }

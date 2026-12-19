@@ -28,6 +28,40 @@ print(fs.listDir("."))
 | createDir(path) | Creates a directory. The parent directory must already exist. |
 | removeDir(path) | Removes a directory and its contents. |
 | listDir(path) | Returns the names of the entries in a directory. |
+| watch(path) | Watches a file or directory for changes. Directory watches are not recursive. |
+| watchRecursive(path) | Watches a directory and all existing subdirectories, and automatically watches new subdirectories. |
+
+A watcher provides these methods:
+
+| Method | Description |
+| --- | --- |
+| add(path) | Adds another file or directory to the watcher. |
+| remove(path) | Stops watching a path. Recursive watchers also remove nested watches. |
+| poll() | Returns the next pending event, or nil when no event is ready. |
+| wait(timeoutMilliseconds) | Waits for an event, returning nil when the timeout expires. A timeout of zero polls without waiting. |
+| close() | Releases the native watcher. |
+| isClosed() | Returns whether the watcher has been closed. |
+
+Events are tables with `path`, `operation`, `create`, `write`, `remove`, `rename`, and `chmod` fields. The operation field contains the native operation names, which can be combined (for example, `CREATE|WRITE`). File notifications can be duplicated or coalesced by the operating system, so treat them as signals to re-read the affected file instead of as a guaranteed one-event-per-write log.
+
+## Watch for changes
+
+~~~lua
+local fs = require("@infrared/fs")
+
+local watcher = fs.watchRecursive("assets")
+
+while true do
+    local event = watcher:wait(1000)
+    if event then
+        print(event.operation, event.path)
+    end
+end
+
+watcher:close()
+~~~
+
+`wait()` blocks the calling Luau coroutine until an event arrives or the timeout expires. Watcher events are collected on a Go worker and returned to Luau on the thread that owns the VM; filesystem notifications never call Luau from a background goroutine.
 
 ## Example
 

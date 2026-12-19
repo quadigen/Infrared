@@ -60,6 +60,7 @@ Window and renderer methods use colon syntax.
 | createWindow(title, width, height, flags?) | Creates a window. |
 | pollEvent() | Returns one event, or nil when the queue is empty. |
 | pollEvents() | Returns all currently pending events. |
+| pumpEvents() | Updates SDL's internal event queue without consuming queued events. The scheduler also calls this while `task.wait()` is waiting. |
 | delay(milliseconds) | Pauses for the requested number of milliseconds. |
 | ticksNS() | Returns SDL's nanosecond tick counter. |
 | wasInit(flags) | Returns the initialized SDL subsystem flags. |
@@ -119,7 +120,7 @@ local keyboard = sdl.getKeyboardState()
 local wIsDown = keyboard[26 + 1]
 ~~~
 
-Keep the window and event loop on the main thread. SDL video and event functions should not be called from background workers.
+Keep the window and event loop on the main thread. Infrared pins its executable runtime to the main OS thread and pumps SDL events during scheduled waits. `pumpEvents()` does not remove events from the queue; use `pollEvent()` or `pollEvents()` to retrieve them. SDL video and event functions should not be called from background workers.
 
 ## Platform support
 

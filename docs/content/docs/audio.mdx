@@ -1,0 +1,81 @@
+---
+title: Audio
+description: Load and play audio using SDL3_mixer.
+---
+
+The `@infrared/audio` module provides audio playback through SDL3_mixer.
+
+## Open an audio device
+
+~~~lua
+local audio = require("@infrared/audio")
+
+local device = audio.open()
+local click = device:load("assets/click.wav")
+
+click:play()
+
+device:close()
+~~~
+
+`audio.open()` opens the default playback device and returns an audio engine. The engine owns the loaded sounds and releases them when it is closed.
+
+## Load and play sounds
+
+~~~lua
+local device = audio.open()
+
+local music = device:load("assets/music.ogg")
+music:setVolume(0.5)
+music:setPitch(1.0)
+music:playLooped()
+
+local click = device:loadPredecoded("assets/click.wav")
+click:play()
+
+print(click:durationMilliseconds())
+
+click:pause()
+click:resume()
+click:stop()
+click:destroy()
+
+device:setVolume(0.8)
+device:close()
+~~~
+
+`load(path)` loads audio for playback. `loadPredecoded(path)` fully decodes the audio before returning, which can use more memory but avoids decoding during playback.
+
+## Audio engine
+
+| Method | Description |
+| --- | --- |
+| load(path) | Loads an audio file. |
+| loadPredecoded(path) | Loads and fully decodes an audio file. |
+| setVolume(value) | Sets the engine's master gain from 0 to 1. |
+| close() | Stops playback and releases all sounds and the mixer. |
+
+## Sound methods
+
+| Method | Description |
+| --- | --- |
+| play() | Plays once. |
+| playLooped() | Plays continuously until stopped. |
+| playWithLoops(count) | Plays once plus the requested number of repeats. Use -1 for infinite looping. |
+| stop() | Stops playback. |
+| pause() | Pauses playback. |
+| resume() | Resumes playback. |
+| setVolume(value) | Sets this sound's gain from 0 to 1. |
+| volume() | Returns this sound's gain. |
+| setPitch(ratio) | Sets playback frequency ratio from 0.1 to 4. |
+| isPlaying() | Returns whether the sound is playing. |
+| isPaused() | Returns whether the sound is paused. |
+| durationMilliseconds() | Returns the sound duration in milliseconds. |
+| isDestroyed() | Returns whether the sound has been released. |
+| destroy() | Stops and releases this sound. |
+
+## Assets and platform requirements
+
+When an audio path exists in the application's asset filesystem, Infrared loads it from there. This includes assets embedded when an application is bundled. Otherwise, the path is resolved by the host filesystem.
+
+Audio requires the SDL3 and SDL3_mixer native shared libraries to be available to the application. SDL3_mixer is a separate native dependency from SDL3. The current runtime build does not provide this backend on Android or WebAssembly.

@@ -1,14 +1,66 @@
 ---
 title: Transpiler rules
-description: The Luau syntax extensions for FFI imports and typed struct declarations.
+description: Luau source conveniences for interpolated strings, null coalescing, FFI imports, enums, and typed structs.
 ---
 
-Infrared accepts a small set of extra declarations in Luau source. They are rewritten before the script is compiled, so you can keep using normal Luau everywhere else.
+Infrared adds a few source-level conveniences to Luau. They are rewritten before the script is compiled, so normal Luau syntax remains available.
 
-There are two extensions:
+The transpiler supports:
 
+- Interpolated strings and null-coalescing expressions.
 - FFI imports, which load a native library into a Luau variable.
+- Enum declarations, which create named numeric constants and C enum types for the FFI.
 - Struct declarations, which create a Luau constructor and can also describe C structs to the FFI.
+
+## String interpolation
+
+Prefix a quoted string with $ and put Luau expressions inside braces:
+
+~~~lua
+local name = "Infrared"
+local version = 3
+local message = $"Hello, {name}! Version {version + 1}."
+
+print(message)
+~~~
+
+Both single and double quotes are supported. Expressions are evaluated from left to right and converted with tostring. A normal quoted string without interpolation can also use the $ prefix.
+
+Use doubled braces for literal braces:
+
+~~~lua
+local template = $"{{name}} = {{{name}}}"
+-- {name} = {Infrared}
+~~~
+
+Each expression is transpiled as Luau, so struct constructor shorthand and null-coalescing can be used inside an interpolation. Empty or unmatched interpolation braces are rejected.
+
+## Null coalescing
+
+Use ?? to provide a fallback only when the left expression is nil:
+
+~~~lua
+local config = {
+    title = nil,
+    enabled = false,
+}
+
+local title = config.title ?? "Untitled"
+local enabled = config.enabled ?? true
+
+assert(title == "Untitled")
+assert(enabled == false)
+~~~
+
+The fallback is evaluated lazily, so it is not called when the left value is present. The operator checks for nil specifically; false, 0, and empty strings are all preserved.
+
+The operator binds more tightly than and/or. Use parentheses when the fallback itself combines logical expressions:
+
+~~~lua
+local displayName = user.name ?? (user.nickname or "Guest")
+~~~
+
+Keep the operator and its left operand on the same source line. The fallback can span multiple lines when enclosed in parentheses.
 
 ## FFI import
 
@@ -76,6 +128,56 @@ You can use headers, headerSource, or both. Put commas between table fields as y
 - Nested table braces, quoted strings, long-bracket strings, and comments inside the options block are kept intact.
 - The declaration is recognized as code, not when the same text appears inside a quoted string or a Lua comment.
 
+## Enum declarations
+
+An enum declaration creates a Luau table of numeric constants:
+
+~~~lua
+enum WindowState
+    Hidden
+    Visible
+    Closing = 8
+    Closed
+end
+
+assert(WindowState.Hidden == 0)
+assert(WindowState.Visible == 1)
+assert(WindowState.Closing == 8)
+assert(WindowState.Closed == 9)
+~~~
+
+Values start at zero by default and increment from the previous value. You can assign an explicit value to any member; the next implicit member increments from that value. Initializers support signed 32-bit integer constant expressions with decimal, hexadecimal, and binary literals, parentheses, unary +, -, and ~, arithmetic operators (+, -, *, /, %), shifts (`<<`, `>>`), and bitwise operators (&, |, ^). An initializer can refer to earlier members in the same enum, which makes bitmasks straightforward. Unknown names, division by zero, invalid shifts, and results outside the signed 32-bit range are rejected. Each enum member is declared on its own line.
+
+Enums are also emitted as C enum declarations when an FFI import is present, so they can be used in native function signatures and struct fields:
+
+~~~lua
+enum Color
+    Red
+    Green
+    Blue
+end
+
+struct ColorState
+    current: Color
+    history: Color[4]
+end
+
+ffi import palette from "libpalette.so" {
+    headerSource = [[
+        Color next_color(Color current);
+    ]]
+}
+
+local state = new ColorState {
+    current = Color.Green,
+    history = {Color.Red, Color.Green, Color.Blue, Color.Red},
+}
+
+state.current = palette.next_color(state.current)
+~~~
+
+The Luau form is a table, so values are accessed as EnumName.Member. The generated C enumerators are prefixed with the enum name (for example, Color_Green) to avoid collisions between C enum members. Enum types use the C int ABI mapping. Do not redeclare the same enum in headerSource or an included header because the transpiler already supplies its C definition. Enum declarations must be at the start of a line, cannot be empty, and cannot share a type name with a struct.
+
 ## Struct declarations
 
 A struct declaration creates a Luau table class with a .new(fields) constructor:
@@ -124,7 +226,7 @@ The following aliases are supported:
 | string | const char * |
 | ptr | void * |
 
-A declared struct can be used as a field type. Add an asterisk to make a pointer to a declared struct or scalar type. The string and ptr aliases are already pointer types, so do not add another asterisk to them:
+A declared struct or enum can be used as a field type. Add an asterisk to make a pointer to a declared struct, enum, or scalar type. The string and ptr aliases are already pointer types, so do not add another asterisk to them:
 
 ~~~lua
 struct Vec3
@@ -241,6 +343,6 @@ Comments can also appear between FFI import tokens and in struct field lines.
 
 ## Errors to watch for
 
-A declaration is rejected when it has a malformed import, invalid or missing struct name, duplicate struct or field, unsupported field type, empty struct, missing end, or a by-value nested struct declared after the struct that uses it.
+A declaration is rejected when it has a malformed import, invalid or missing struct or enum name, duplicate type or enum member, duplicate struct field, unsupported field type, empty struct or enum, missing end, an enum value outside the signed 32-bit range, or a by-value nested struct declared after the struct that uses it. Enum initializers must be valid signed 32-bit integer constant expressions. Interpolated strings reject empty or unmatched braces, and null-coalescing expressions require both operands.
 
 For FFI imports, make sure the library path is quoted and the options braces are present. For struct fields, check the type spelling and array length. Defaults must be valid Luau expressions.

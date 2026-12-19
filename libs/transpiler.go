@@ -9,23 +9,59 @@ import (
 )
 
 func TranspileFFI(source string) (string, error) {
-	structs, knownStructs, generatedStructSource, err := parseTranspilerStructs(source)
+	source, err := transformNullCoalescing(source)
 	if err != nil {
 		return "", err
 	}
-	structsByStart := make(map[int]transpilerStruct, len(structs))
-	for _, declaration := range structs {
-		structsByStart[declaration.start] = declaration
+	enums, knownEnums, err := parseTranspilerEnums(source)
+	if err != nil {
+		return "", err
+	}
+	structs, knownStructs, _, err := parseTranspilerStructsWithEnums(source, knownEnums)
+	if err != nil {
+		return "", err
+	}
+	for name := range knownEnums {
+		if knownStructs[name] {
+			return "", fmt.Errorf("type name %q is declared as both a struct and an enum", name)
+		}
 	}
 
+	generatedTypeSource := emitTranspilerCDeclarations(structs, enums)
+	declarationsByStart := make(map[int]transpilerSourceDeclaration, len(structs)+len(enums))
+	for _, declaration := range structs {
+		declarationsByStart[declaration.start] = transpilerSourceDeclaration{
+			end: declaration.end, output: emitTranspilerStruct(declaration),
+		}
+	}
+	for _, declaration := range enums {
+		declarationsByStart[declaration.start] = transpilerSourceDeclaration{
+			end: declaration.end, output: emitTranspilerEnum(declaration),
+		}
+	}
+	return transpileSourceBody(source, knownStructs, generatedTypeSource, declarationsByStart)
+}
+
+func transpileSourceBody(source string, knownStructs map[string]bool, generatedTypeSource string, declarationsByStart map[int]transpilerSourceDeclaration) (string, error) {
 	var output strings.Builder
 	output.Grow(len(source) + 256)
 
 	for i := 0; i < len(source); {
-		if declaration, exists := structsByStart[i]; exists {
-			output.WriteString(emitTranspilerStruct(declaration))
+		if declaration, exists := declarationsByStart[i]; exists {
+			output.WriteString(declaration.output)
 			i = declaration.end
 			continue
+		}
+		if source[i] == '$' {
+			interpolated, end, matched, err := parseInterpolatedString(source, i, knownStructs, generatedTypeSource)
+			if err != nil {
+				return "", err
+			}
+			if matched {
+				output.WriteString(interpolated)
+				i = end
+				continue
+			}
 		}
 		if source[i] == '-' && i+1 < len(source) && source[i+1] == '-' {
 			end := skipLuaComment(source, i)
@@ -68,7 +104,7 @@ func TranspileFFI(source string) (string, error) {
 				i++
 				continue
 			}
-			declaration, end, matched, err := parseFFIImport(source, i, generatedStructSource)
+			declaration, end, matched, err := parseFFIImport(source, i, generatedTypeSource)
 			if err != nil {
 				return "", err
 			}
@@ -82,6 +118,11 @@ func TranspileFFI(source string) (string, error) {
 		i++
 	}
 	return output.String(), nil
+}
+
+type transpilerSourceDeclaration struct {
+	end    int
+	output string
 }
 
 func CompileFFI(source string) ([]byte, error) {
