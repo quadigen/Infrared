@@ -101,10 +101,12 @@ jobs:
           skia_dir="$(go list -m -f '{{.Dir}}' github.com/hoonfeng/goskia)"
           skia_library="$skia_dir/skia/lib/linux_$GOARCH/libSkiaSharp.so"
           soname="$(readelf -d "$skia_library" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
-          if [ -n "$soname" ] && [ ! -e "$skia_dir/skia/lib/linux_$GOARCH/$soname" ]; then
-            ln -s libSkiaSharp.so "$skia_dir/skia/lib/linux_$GOARCH/$soname"
+          runtime_dir="$RUNNER_TEMP/infrared-skia-$GOARCH"
+          mkdir -p "$runtime_dir"
+          if [ -n "$soname" ]; then
+            ln -sfn "$skia_library" "$runtime_dir/$soname"
           fi
-          echo "LD_LIBRARY_PATH=$skia_dir/skia/lib/linux_$GOARCH:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$runtime_dir:$skia_dir/skia/lib/linux_$GOARCH:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Configure macOS SkiaSharp loader path
         if: runner.os == 'macOS'
