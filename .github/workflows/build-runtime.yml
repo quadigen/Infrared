@@ -35,7 +35,9 @@ jobs:
             goarch: amd64
             build_tags: ""
             msystem: UCRT64
-            msys_packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang
+            msys_packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-ninja
+            test_cc: gcc
+            test_cxx: g++
           - label: Windows ARM64
             runner: windows-11-arm
             platform: windows-arm64
@@ -43,7 +45,9 @@ jobs:
             goarch: arm64
             build_tags: ""
             msystem: CLANGARM64
-            msys_packages: mingw-w64-clang-aarch64-clang
+            msys_packages: mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-ninja
+            test_cc: clang
+            test_cxx: clang++
           - label: macOS x86_64
             runner: macos-15-intel
             platform: macos-amd64
@@ -91,6 +95,15 @@ jobs:
           path-type: inherit
           update: true
           install: ${{ matrix.msys_packages }}
+
+      - name: Configure Windows native test environment
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tempDirectory = Join-Path $env:GITHUB_WORKSPACE ".ci-temp"
+          New-Item -ItemType Directory -Force -Path $tempDirectory | Out-Null
+          "TEMP=$tempDirectory" >> $env:GITHUB_ENV
+          "TMP=$tempDirectory" >> $env:GITHUB_ENV
 
       - name: Configure Linux SkiaSharp loader path
         if: runner.os == 'Linux'
@@ -145,6 +158,10 @@ jobs:
         shell: msys2 {0}
         env:
           BUILD_TAGS: ${{ matrix.build_tags }}
+          CC: ${{ matrix.test_cc }}
+          CXX: ${{ matrix.test_cxx }}
+          CGO_ENABLED: "1"
+          CMAKE_GENERATOR: Ninja
         run: |
           set -euo pipefail
           if [ -n "$BUILD_TAGS" ]; then
