@@ -72,6 +72,10 @@ jobs:
         run: |
           brew install molten-vk
           echo "CGO_LDFLAGS=-L$(brew --prefix molten-vk)/lib ${CGO_LDFLAGS:-}" >> "$GITHUB_ENV"
+          echo "CGO_LDFLAGS_ALLOW=-Wl,-rpath,@loader_path" >> "$GITHUB_ENV"
+
+      - name: Download native runtime dependencies
+        run: go mod download github.com/hoonfeng/goskia
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -95,6 +99,11 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           skia_dir="$(go list -m -f '{{.Dir}}' github.com/hoonfeng/goskia)"
+          skia_library="$skia_dir/skia/lib/linux_$GOARCH/libSkiaSharp.so"
+          soname="$(readelf -d "$skia_library" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
+          if [ -n "$soname" ] && [ ! -e "$skia_dir/skia/lib/linux_$GOARCH/$soname" ]; then
+            ln -s libSkiaSharp.so "$skia_dir/skia/lib/linux_$GOARCH/$soname"
+          fi
           echo "LD_LIBRARY_PATH=$skia_dir/skia/lib/linux_$GOARCH:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Configure macOS SkiaSharp loader path

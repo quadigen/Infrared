@@ -60,7 +60,14 @@ int infrared_header_value(int value);
 	}
 
 	if nm, err := exec.LookPath("nm"); err == nil {
-		output, err := exec.Command(nm, "-D", artifact.LibraryPath).CombinedOutput()
+		args := []string{"-g", artifact.LibraryPath}
+		switch runtime.GOOS {
+		case "linux":
+			args = []string{"-D", artifact.LibraryPath}
+		case "darwin":
+			args = []string{"-gU", artifact.LibraryPath}
+		}
+		output, err := exec.Command(nm, args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("inspect generated library symbols: %v\n%s", err, output)
 		}
