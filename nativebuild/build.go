@@ -586,7 +586,8 @@ func findSharedLibrary(root, preferred string) (string, error) {
 			base := strings.ToLower(filepath.Base(candidate))
 			needle := strings.ToLower(preferred)
 			if base == needle || base == "lib"+needle+".so" || base == needle+".dll" ||
-				base == "lib"+needle+".dylib" || strings.HasPrefix(base, "lib"+needle+".so.") {
+				base == "lib"+needle+".dll" || base == "lib"+needle+".dylib" ||
+				strings.HasPrefix(base, "lib"+needle+".so.") {
 				return candidate, nil
 			}
 		}

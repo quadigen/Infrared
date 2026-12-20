@@ -42,6 +42,22 @@ func TestDiscoverImportsAcrossProjectModules(t *testing.T) {
 	}
 }
 
+func TestFindSharedLibraryRecognizesMinGWWindowsName(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "libsample.dll")
+	if err := os.WriteFile(library, []byte("test"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := findSharedLibrary(root, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != library {
+		t.Fatalf("findSharedLibrary() = %q, want %q", got, library)
+	}
+}
+
 func TestRewriteFileSystemRewritesNativeImports(t *testing.T) {
 	source := fstest.MapFS{
 		"module.luau": &fstest.MapFile{Data: []byte(`local native = import("github.com/example/native")`)},
