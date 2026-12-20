@@ -101,6 +101,10 @@ return {
 }
 
 func TestBundledNativeObjectCanBeLoadedFromLuau(t *testing.T) {
+	if goruntime.GOOS != "linux" || goruntime.GOARCH != "amd64" {
+		t.Skip("the in-process native object linker currently supports ELF x86-64 only")
+	}
+
 	clang, err := exec.LookPath("clang")
 	if err != nil {
 		t.Skip("clang is not installed")
