@@ -65,7 +65,7 @@ jobs:
 
       - name: Validate vendored Android FFI ABI
         working-directory: third_party/goffi
-        run: scripts/check-android-arm64.sh
+        run: bash scripts/check-android-arm64.sh
 
       - name: Build the Go JNI library
         env:
