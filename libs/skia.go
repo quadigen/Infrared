@@ -268,6 +268,22 @@ func (c *SkiaCanvas) withCanvas(fn func(*goskia.Canvas) error) error {
 	return fn(c.canvas)
 }
 
+func (c *SkiaCanvas) Snapshot() (*SkiaImage, error) {
+	if c == nil {
+		return nil, fmt.Errorf("Skia canvas is nil")
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.released || c.surface == nil || !c.surface.IsValid() {
+		return nil, fmt.Errorf("Skia canvas has been released")
+	}
+	image := c.surface.Snapshot()
+	if image == nil {
+		return nil, fmt.Errorf("Skia snapshot failed")
+	}
+	return &SkiaImage{image: image}, nil
+}
+
 func (c *SkiaCanvas) pixelsForSDL() (width, height int, pixels []byte, err error) {
 	if c == nil {
 		return 0, 0, nil, fmt.Errorf("Skia canvas is nil")

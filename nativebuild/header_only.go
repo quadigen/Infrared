@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -174,9 +173,9 @@ func (builder *Builder) buildHeaderOnly(
 		}
 		cmakeLists.WriteString(")\n")
 	}
-	if len(runtimePaths) > 0 && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+	if len(runtimePaths) > 0 && (builder.TargetOS == "linux" || builder.TargetOS == "darwin") {
 		prefix := "$ORIGIN"
-		if runtime.GOOS == "darwin" {
+		if builder.TargetOS == "darwin" {
 			prefix = "@loader_path"
 		}
 		paths := make([]string, 0, len(runtimePaths))
@@ -211,6 +210,7 @@ func (builder *Builder) buildHeaderOnly(
 	cmakeArgs = append(cmakeArgs, inlineArgs...)
 	configureArgs := []string{"-S", shimDir, "-B", buildDir, "-DCMAKE_BUILD_TYPE=" + buildType}
 	configureArgs = append(configureArgs, cmakeArgs...)
+	configureArgs = append(configureArgs, builder.targetCMakeArgs()...)
 	if err := builder.runCommand(builder.Root, cmake, configureArgs...); err != nil {
 		return Artifact{}, fmt.Errorf("header-only CMake configure failed: %w", err)
 	}

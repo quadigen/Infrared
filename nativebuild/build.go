@@ -35,13 +35,28 @@ type Artifact struct {
 }
 
 type Builder struct {
-	Root    string
-	Config  *project.Config
-	Timeout time.Duration
+	Root       string
+	Config     *project.Config
+	Timeout    time.Duration
+	TargetOS   string
+	TargetArch string
 }
 
 func NewBuilder(root string, config *project.Config) *Builder {
-	return &Builder{Root: root, Config: config, Timeout: 20 * time.Minute}
+	return NewBuilderForTarget(root, config, runtime.GOOS, runtime.GOARCH)
+}
+
+func NewBuilderForTarget(root string, config *project.Config, targetOS, targetArch string) *Builder {
+	if targetOS == "" {
+		targetOS = runtime.GOOS
+	}
+	if targetArch == "" {
+		targetArch = runtime.GOARCH
+	}
+	return &Builder{
+		Root: root, Config: config, Timeout: 20 * time.Minute,
+		TargetOS: targetOS, TargetArch: targetArch,
+	}
 }
 
 func (builder *Builder) BuildImports(imports []Import) (map[string]Artifact, error) {
@@ -51,6 +66,9 @@ func (builder *Builder) BuildImports(imports []Import) (map[string]Artifact, err
 	}
 	if builder == nil || builder.Config == nil {
 		return nil, errors.New("native build: project configuration is required")
+	}
+	if err := builder.validateTargetToolchain(); err != nil {
+		return nil, err
 	}
 
 	for _, item := range imports {
@@ -157,12 +175,12 @@ func (builder *Builder) build(alias, source string, dependency project.NativeDep
 			return Artifact{}, err
 		}
 	}
-	fingerprint := cacheFingerprint(repository+"|"+localPath+"|"+source, ref, dependency, inlineArgs)
+	fingerprint := cacheFingerprint(repository+"|"+localPath+"|"+source, ref, dependency, inlineArgs, builder.TargetOS, builder.TargetArch)
 	cacheKey := sanitize(alias) + "-" + fingerprint[:16]
 	cacheDir := filepath.Join(cacheRoot, cacheKey)
 	sourceDir := filepath.Join(cacheDir, "source")
 	buildDir := filepath.Join(cacheDir, "build")
-	outputDir := filepath.Join(root, ".infrared", "native", sanitize(alias))
+	outputDir := filepath.Join(root, ".infrared", "native", builder.TargetOS+"-"+builder.TargetArch, sanitize(alias))
 
 	if localPath != "" {
 		sourceDir = localPath
@@ -223,6 +241,7 @@ func (builder *Builder) build(alias, source string, dependency project.NativeDep
 	}
 	configureArgs := []string{"-S", sourceDir, "-B", buildDir, "-DCMAKE_BUILD_TYPE=" + buildType}
 	configureArgs = append(configureArgs, cmakeArgs...)
+	configureArgs = append(configureArgs, builder.targetCMakeArgs()...)
 	if err := builder.runCommand(root, cmake, configureArgs...); err != nil {
 		return Artifact{}, fmt.Errorf("CMake configure failed: %w", err)
 	}
@@ -247,12 +266,12 @@ func (builder *Builder) build(alias, source string, dependency project.NativeDep
 	if err := copyFile(libraryPath, outputPath); err != nil {
 		return Artifact{}, fmt.Errorf("stage native library: %w", err)
 	}
-	runtimeLibraries, err := stageRuntimeLibraryFiles(libraryPath, outputDir, outputPath)
+	runtimeLibraries, err := stageRuntimeLibraryFiles(builder.TargetOS, libraryPath, outputDir, outputPath)
 	if err != nil {
 		return Artifact{}, err
 	}
 	linkPath := outputPath
-	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(outputPath), ".dll") {
+	if builder.TargetOS == "windows" && strings.EqualFold(filepath.Ext(outputPath), ".dll") {
 		importLibrary, findErr := findImportLibrary(buildDir, filepath.Base(libraryPath))
 		if findErr != nil {
 			return Artifact{}, fmt.Errorf("stage Windows import library: %w", findErr)
@@ -320,12 +339,12 @@ func (builder *Builder) usePrebuilt(alias, source string, dependency project.Nat
 	if err := copyFile(binaryPath, outputPath); err != nil {
 		return Artifact{}, err
 	}
-	runtimeLibraries, err := stageRuntimeLibraryFiles(binaryPath, outputDir, outputPath)
+	runtimeLibraries, err := stageRuntimeLibraryFiles(builder.TargetOS, binaryPath, outputDir, outputPath)
 	if err != nil {
 		return Artifact{}, err
 	}
 	linkPath := outputPath
-	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(outputPath), ".dll") {
+	if builder.TargetOS == "windows" && strings.EqualFold(filepath.Ext(outputPath), ".dll") {
 		if importLibrary, findErr := findImportLibrary(sourceDir, filepath.Base(binaryPath)); findErr == nil {
 			stagedImportLibrary := filepath.Join(outputDir, filepath.Base(importLibrary))
 			if err := copyFile(importLibrary, stagedImportLibrary); err != nil {
@@ -404,8 +423,12 @@ func resolveSource(raw, configuredRef string) (repository, ref, localPath string
 	return strings.TrimSuffix(source, ".git") + ".git", configuredRef, "", nil
 }
 
-func cacheFingerprint(source, ref string, dependency project.NativeDependency, inlineArgs []string) string {
-	values := []string{source, ref, dependency.Library, dependency.BuildTarget, runtime.GOOS, runtime.GOARCH, builderBuildType(dependency), dependency.Language}
+func cacheFingerprint(source, ref string, dependency project.NativeDependency, inlineArgs []string, targetOS, targetArch string) string {
+	values := []string{
+		source, ref, dependency.Library, dependency.BuildTarget, targetOS, targetArch,
+		builderBuildType(dependency), dependency.Language,
+		os.Getenv("CC"), os.Getenv("CXX"), os.Getenv("INFRARED_CMAKE_TOOLCHAIN_FILE"), os.Getenv("CMAKE_TOOLCHAIN_FILE"),
+	}
 	if dependency.HeaderOnly {
 		values = append(values, "header-only")
 	}
@@ -421,6 +444,121 @@ func cacheFingerprint(source, ref string, dependency project.NativeDependency, i
 }
 
 func builderBuildType(_ project.NativeDependency) string { return "Release" }
+
+func (builder *Builder) validateTargetToolchain() error {
+	if builder == nil || (builder.TargetOS == runtime.GOOS && builder.TargetArch == runtime.GOARCH) {
+		return nil
+	}
+	if strings.TrimSpace(os.Getenv("INFRARED_CMAKE_TOOLCHAIN_FILE")) != "" ||
+		strings.TrimSpace(os.Getenv("CMAKE_TOOLCHAIN_FILE")) != "" {
+		return nil
+	}
+
+	cc := strings.TrimSpace(os.Getenv("CC"))
+	cxx := strings.TrimSpace(os.Getenv("CXX"))
+	compilers := map[string][2]string{
+		"linux/arm64":   {"aarch64-linux-gnu-gcc", "aarch64-linux-gnu-g++"},
+		"windows/amd64": {"x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++"},
+		"windows/arm64": {"aarch64-w64-mingw32-gcc", "aarch64-w64-mingw32-g++"},
+	}
+	if pair, exists := compilers[builder.TargetOS+"/"+builder.TargetArch]; exists {
+		if cc == "" {
+			if path, err := exec.LookPath(pair[0]); err == nil {
+				cc = path
+			}
+		}
+		if cxx == "" {
+			if path, err := exec.LookPath(pair[1]); err == nil {
+				cxx = path
+			}
+		}
+	}
+	if cc == "" || cxx == "" {
+		return fmt.Errorf(
+			"native imports for %s require a target C/C++ toolchain; set CC and CXX or INFRARED_CMAKE_TOOLCHAIN_FILE",
+			builder.TargetOS+"/"+builder.TargetArch,
+		)
+	}
+	return nil
+}
+
+func (builder *Builder) targetCMakeArgs() []string {
+	if builder == nil || (builder.TargetOS == runtime.GOOS && builder.TargetArch == runtime.GOARCH) {
+		return nil
+	}
+
+	systemNames := map[string]string{
+		"linux": "Linux", "windows": "Windows", "darwin": "Darwin", "android": "Android",
+	}
+	systemName, ok := systemNames[builder.TargetOS]
+	if !ok {
+		return nil
+	}
+
+	processor := builder.TargetArch
+	switch processor {
+	case "amd64":
+		processor = "x86_64"
+	case "arm64":
+		processor = "aarch64"
+	}
+
+	arguments := []string{
+		"-DCMAKE_SYSTEM_NAME=" + systemName,
+		"-DCMAKE_SYSTEM_PROCESSOR=" + processor,
+	}
+	toolchain := strings.TrimSpace(os.Getenv("INFRARED_CMAKE_TOOLCHAIN_FILE"))
+	if toolchain == "" {
+		toolchain = strings.TrimSpace(os.Getenv("CMAKE_TOOLCHAIN_FILE"))
+	}
+	if toolchain != "" {
+		arguments = append(arguments, "-DCMAKE_TOOLCHAIN_FILE="+toolchain)
+		if builder.TargetOS == "android" {
+			arguments = append(arguments, "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-21")
+		}
+		return arguments
+	}
+	if builder.TargetOS == "android" {
+		return append(arguments, "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-21")
+	}
+	if builder.TargetOS == "darwin" {
+		arguments = append(arguments, "-DCMAKE_OSX_ARCHITECTURES="+builder.TargetArch)
+	}
+
+	compilers := map[string][2]string{
+		"linux/arm64":   {"aarch64-linux-gnu-gcc", "aarch64-linux-gnu-g++"},
+		"windows/amd64": {"x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++"},
+		"windows/arm64": {"aarch64-w64-mingw32-gcc", "aarch64-w64-mingw32-g++"},
+	}
+	if pair, exists := compilers[builder.TargetOS+"/"+builder.TargetArch]; exists {
+		cc := strings.TrimSpace(os.Getenv("CC"))
+		cxx := strings.TrimSpace(os.Getenv("CXX"))
+		if cc == "" {
+			if path, err := exec.LookPath(pair[0]); err == nil {
+				cc = path
+			}
+		}
+		if cxx == "" {
+			if path, err := exec.LookPath(pair[1]); err == nil {
+				cxx = path
+			}
+		}
+		if cc != "" {
+			arguments = append(arguments, "-DCMAKE_C_COMPILER="+cc)
+		}
+		if cxx != "" {
+			arguments = append(arguments, "-DCMAKE_CXX_COMPILER="+cxx)
+		}
+	} else {
+		if cc := strings.TrimSpace(os.Getenv("CC")); cc != "" {
+			arguments = append(arguments, "-DCMAKE_C_COMPILER="+cc)
+		}
+		if cxx := strings.TrimSpace(os.Getenv("CXX")); cxx != "" {
+			arguments = append(arguments, "-DCMAKE_CXX_COMPILER="+cxx)
+		}
+	}
+	return arguments
+}
 
 func findSharedLibrary(root, preferred string) (string, error) {
 	var candidates []string

@@ -3,6 +3,7 @@ package libs
 import (
 	"fmt"
 	"math"
+	"os"
 	"reflect"
 	"runtime"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"infrared/linker"
 
+	"github.com/Leoj030/go-luau/luau"
 	"github.com/Leoj030/go-luau/vm"
 	"github.com/go-webgpu/goffi/ffi"
 	"github.com/go-webgpu/goffi/types"
@@ -23,14 +25,21 @@ type FFILibrary struct {
 	Path   string
 	Loaded bool
 
-	handle      unsafe.Pointer
-	ownsHandle  bool
-	nativeImage *linker.Image
-	mu          sync.RWMutex
-	skipped     []string
-	aliases     map[string]string
-	structs     map[string]*clangStruct
-	vm          *vm.VM
+	handle            unsafe.Pointer
+	ownsHandle        bool
+	nativeImage       *linker.Image
+	mu                sync.RWMutex
+	skipped           []string
+	aliases           map[string]string
+	structs           map[string]*clangStruct
+	packedStructs     map[uint64]packedStruct
+	packedStructTypes map[string]reflect.Type
+	vm                *vm.VM
+
+	directStubHandle unsafe.Pointer
+	directStubDir    string
+	directStubs      map[string]unsafe.Pointer
+	directContexts   []*luau.CClosureContext
 }
 
 type cValueKind uint8
@@ -70,22 +79,29 @@ type cType struct {
 	callbackArgs     []cType
 	callbackReturn   *cType
 	callbackVariadic bool
+	fields           []cStructField
+	vmType           reflect.Type
+	vmStructOK       bool
 }
 
 var (
-	pointerHandleMu      sync.RWMutex
-	pointerHandleCounter atomic.Uint64
-	pointerHandles       = make(map[uint64]unsafe.Pointer)
+	pointerHandleMu           sync.RWMutex
+	pointerHandleCounter      atomic.Uint64
+	packedStructHandleCounter atomic.Uint64
+	pointerHandles            = make(map[uint64]unsafe.Pointer)
 )
 
 type nativeFunction struct {
-	library   *FFILibrary
-	name      string
-	address   unsafe.Pointer
-	result    cType
-	arguments []cType
-	variadic  bool
-	cif       types.CallInterface
+	library     *FFILibrary
+	name        string
+	address     unsafe.Pointer
+	result      cType
+	arguments   []cType
+	variadic    bool
+	cif         types.CallInterface
+	prepared    *ffi.PreparedFunction
+	fastPlan    *nativeFastPlan
+	scratchPool sync.Pool
 }
 
 type FFIModule struct {
@@ -153,6 +169,15 @@ func (module *FFIModule) LuauMembers() map[string]any {
 				structs:    structs,
 				vm:         v,
 			}
+			if os.Getenv("INFRARED_DISABLE_DIRECT_STUBS") != "1" {
+				if err := library.compileDirectStubs(declarations); err != nil {
+					library.skipped = append(library.skipped, "direct-call stubs: "+err.Error())
+				}
+			}
+			if library.directStubHandle != nil {
+				v.AddCloseHook(library.closeDirectContexts)
+				v.AddCloseHook(library.freeDirectStubs)
+			}
 
 			functions := make(map[string]any)
 			rawCStringReturns := make(map[string]bool)
@@ -191,7 +216,7 @@ func (module *FFIModule) LuauMembers() map[string]any {
 			reserved := map[string]bool{
 				"Name": true, "Path": true, "Loaded": true, "FunctionCount": true,
 				"Functions": true, "EnumCount": true, "Constants": true, "Skipped": true,
-				"close": true, "isLoaded": true, "structs": true, "readStruct": true, "writeStruct": true,
+				"close": true, "isLoaded": true, "structs": true, "readStruct": true, "writeStruct": true, "packStruct": true, "releaseStruct": true,
 			}
 			for name, function := range functions {
 				if !reserved[name] {
@@ -219,6 +244,12 @@ func (module *FFIModule) LuauMembers() map[string]any {
 			}
 			object["writeStruct"] = func(pointer *vm.Value, name string, values map[string]any) error {
 				return library.writeStruct(pointer, name, values)
+			}
+			object["packStruct"] = func(name string, value *vm.Value) (map[string]any, error) {
+				return library.packStruct(name, value)
+			}
+			object["releaseStruct"] = func(value *vm.Value) (bool, error) {
+				return library.releasePackedStruct(value)
 			}
 
 			return object, nil
@@ -309,6 +340,15 @@ func (module *FFIModule) loadLinked(name string, options map[string]any) (map[st
 		structs:     structs,
 		vm:          module.vm,
 	}
+	if os.Getenv("INFRARED_DISABLE_DIRECT_STUBS") != "1" {
+		if err := library.compileDirectStubs(declarations); err != nil {
+			library.skipped = append(library.skipped, "direct-call stubs: "+err.Error())
+		}
+	}
+	if library.directStubHandle != nil {
+		module.vm.AddCloseHook(library.closeDirectContexts)
+		module.vm.AddCloseHook(library.freeDirectStubs)
+	}
 
 	rawCStringReturns := make(map[string]bool)
 	for _, functionName := range stringList(options["rawCStringReturns"]) {
@@ -354,7 +394,7 @@ func (module *FFIModule) loadLinked(name string, options map[string]any) (map[st
 		"Name": true, "Path": true, "Loaded": true, "Native": true,
 		"FunctionCount": true, "Functions": true, "EnumCount": true,
 		"Constants": true, "Skipped": true, "close": true,
-		"isLoaded": true, "structs": true, "readStruct": true, "writeStruct": true,
+		"isLoaded": true, "structs": true, "readStruct": true, "writeStruct": true, "packStruct": true, "releaseStruct": true,
 	}
 	for functionName, function := range functions {
 		if !reserved[functionName] {
@@ -383,6 +423,12 @@ func (module *FFIModule) loadLinked(name string, options map[string]any) (map[st
 	object["writeStruct"] = func(pointer *vm.Value, structName string, values map[string]any) error {
 		return library.writeStruct(pointer, structName, values)
 	}
+	object["packStruct"] = func(structName string, value *vm.Value) (map[string]any, error) {
+		return library.packStruct(structName, value)
+	}
+	object["releaseStruct"] = func(value *vm.Value) (bool, error) {
+		return library.releasePackedStruct(value)
+	}
 	return object, nil
 }
 
@@ -393,12 +439,20 @@ func (library *FFILibrary) close() error {
 	if !library.Loaded {
 		return nil
 	}
+	for _, context := range library.directContexts {
+		context.Close()
+	}
+	library.directContexts = nil
 	if library.ownsHandle && library.handle != nil {
 		if err := ffi.FreeLibrary(library.handle); err != nil {
 			return err
 		}
 	}
 
+	clear(library.packedStructs)
+	library.packedStructs = nil
+	clear(library.packedStructTypes)
+	library.packedStructTypes = nil
 	library.Loaded = false
 	library.handle = nil
 	return nil
@@ -416,6 +470,15 @@ var (
 )
 
 func bindNativeFunction(library *FFILibrary, address unsafe.Pointer, declaration clangFunction, rawCStringReturn bool) (any, error) {
+	if stub := library.directStubs[declaration.Name]; stub != nil {
+		context, err := luau.NewCClosureContext(address)
+		if err != nil {
+			return nil, fmt.Errorf("create native closure context: %w", err)
+		}
+		library.directContexts = append(library.directContexts, context)
+		return luau.CClosure{Function: stub, Context: context}, nil
+	}
+
 	result, err := resolveLibraryCType(declaration.ReturnType, library.aliases, library.structs, true)
 	if err != nil {
 		return nil, fmt.Errorf("return type %q: %w", declaration.ReturnType, err)
@@ -454,13 +517,30 @@ func bindNativeFunction(library *FFILibrary, address unsafe.Pointer, declaration
 	if err != nil {
 		return nil, fmt.Errorf("prepare call interface: %w", err)
 	}
+	if !declaration.Variadic {
+		function.prepared, err = ffi.PrepareFunction(&function.cif, function.address)
+		if err != nil {
+			return nil, fmt.Errorf("prepare optimized native call: %w", err)
+		}
+	}
+	function.fastPlan = buildNativeFastPlan(function)
 
+	if function.canCallFromStack() {
+		return luau.Func(function.callStack), nil
+	}
 	return func(args ...*vm.Value) (any, error) {
 		return function.call(args)
 	}, nil
 }
 
 func (function *nativeFunction) call(values []*vm.Value) (any, error) {
+	if function.fastPlan != nil {
+		return function.callFixed(values)
+	}
+	return function.callGeneric(values)
+}
+
+func (function *nativeFunction) callGeneric(values []*vm.Value) (any, error) {
 	library := function.library
 	library.mu.RLock()
 	defer library.mu.RUnlock()
@@ -564,7 +644,12 @@ func (function *nativeFunction) call(values []*vm.Value) (any, error) {
 		return nil, err
 	}
 
-	_, callErr := ffi.CallFunction(cif, function.address, resultPointer, argPointers)
+	var callErr error
+	if !function.variadic && function.prepared != nil {
+		callErr = function.prepared.Call(resultPointer, argPointers)
+	} else {
+		_, callErr = ffi.CallFunction(cif, function.address, resultPointer, argPointers)
+	}
 	runtime.KeepAlive(keepers)
 	if callErr != nil {
 		return nil, fmt.Errorf("%s: native call failed: %w", function.name, callErr)

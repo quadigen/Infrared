@@ -132,6 +132,150 @@ canvas:drawImage(image, 20, 20)
 image:release()
 ~~~
 
+## Image effects and color filters
+
+Skia image filters process the rendered pixels of a draw. Color filters transform the colors before the image is composited. Filters are native Skia objects, so the effects are applied by Skia rather than by a per-pixel Luau loop.
+
+### Blur and image filters
+
+Create reusable Gaussian blur and shadow filters with sigma values in pixels:
+
+~~~lua
+local blur = skia.newBlurImageFilter(5, 5)
+local shadow = skia.newDropShadowImageFilter(
+    0, 8,       -- offset X/Y
+    6, 6,       -- blur sigma X/Y
+    0, 0, 0, 160
+)
+
+canvas:drawImageWithImageFilter(image, 20, 20, blur)
+canvas:drawImageWithImageFilter(image, 180, 20, shadow)
+
+blur:release()
+shadow:release()
+~~~
+
+Image filters:
+
+| Constructor | Description |
+| --- | --- |
+| `newBlurImageFilter(sigmaX, sigmaY)` | Gaussian blur. Sigma is measured in pixels; both values cannot be zero. |
+| `newDropShadowImageFilter(dx, dy, sigmaX, sigmaY, r, g, b, a)` | Draws the source with a blurred, colored shadow. |
+| `newDropShadowOnlyImageFilter(dx, dy, sigmaX, sigmaY, r, g, b, a)` | Draws only the shadow. |
+| `newOffsetImageFilter(dx, dy)` | Moves the rendered result. |
+| `newColorFilterImageFilter(colorFilter)` | Uses a color filter as an image filter so it can be composed with other image effects. |
+| `composeImageFilters(outer, inner)` | Creates `outer(inner(source))`. |
+
+### Color filters
+
+Color filters are useful for common image adjustments and stylized effects:
+
+~~~lua
+local grayscale = skia.newGrayscaleColorFilter()
+local sepia = skia.newSepiaColorFilter()
+local vivid = skia.newSaturationColorFilter(1.35)
+local warm = skia.newTintColorFilter(255, 225, 190)
+
+canvas:drawImageWithColorFilter(image, 20, 20, grayscale)
+canvas:drawImageWithColorFilter(image, 180, 20, sepia)
+canvas:drawImageWithColorFilter(image, 340, 20, vivid)
+canvas:drawImageWithColorFilter(image, 500, 20, warm)
+
+grayscale:release()
+sepia:release()
+vivid:release()
+warm:release()
+~~~
+
+| Constructor | Description |
+| --- | --- |
+| `newGrayscaleColorFilter()` | Converts RGB to luminance-weighted grayscale. |
+| `newSepiaColorFilter()` | Applies a warm sepia tone. |
+| `newInvertColorFilter()` | Inverts RGB while preserving alpha. |
+| `newSaturationColorFilter(amount)` | Adjusts saturation. `0` is grayscale; `1` is unchanged. |
+| `newBrightnessColorFilter(amount)` | Adds brightness from `-1` to `1`; `0` is unchanged. |
+| `newContrastColorFilter(amount)` | Adjusts contrast around the midpoint; `1` is unchanged. |
+| `newTintColorFilter(r, g, b)` | Multiplies RGB by tint channels. `255` leaves a channel unchanged; `0` removes it. |
+| `newColorMatrixFilter(values)` | Applies a custom row-major 4×5 color matrix containing exactly 20 numbers. |
+| `newBlendColorFilter(r, g, b, a, mode)` | Blends a color with a named Skia blend mode. |
+| `newLightingColorFilter(mulR, mulG, mulB, mulA, addR, addG, addB, addA)` | Multiplies each source channel, then adds another RGBA color. |
+| `composeColorFilters(outer, inner)` | Creates `outer(inner(color))`. |
+
+Blend mode names are case-insensitive: `clear`, `src`, `dst`, `srcOver`, `dstOver`, `srcIn`, `dstIn`, `srcOut`, `dstOut`, `srcATop`, `dstATop`, `xor`, `plus`, `modulate`, `screen`, `overlay`, `darken`, `lighten`, `colorDodge`, `colorBurn`, `hardLight`, `softLight`, `difference`, `exclusion`, `multiply`, `hue`, `saturation`, `color`, and `luminosity`.
+
+### Lighting and embossed effects
+
+Lighting filters use the input image's alpha channel as a height map. They shade that shape to create raised, embossed, or specular highlights. Transparent backgrounds with opaque shapes produce the clearest relief:
+
+~~~lua
+local diffuse = skia.newDistantLitDiffuseImageFilter(
+    0, 0, 1,             -- light direction
+    255, 245, 220, 255,  -- light RGBA
+    4, 1                 -- surface scale, diffuse coefficient
+)
+
+local specular = skia.newPointLitSpecularImageFilter(
+    80, 60, 100,         -- light position
+    255, 255, 255, 255,  -- light RGBA
+    4, 1, 16             -- surface scale, specular coefficient, shininess
+)
+
+canvas:drawImageWithImageFilter(image, 20, 20, diffuse)
+canvas:drawImageWithImageFilter(image, 220, 20, specular)
+
+diffuse:release()
+specular:release()
+~~~
+
+Available lighting filters:
+
+| Constructor | Light source |
+| --- | --- |
+| `newDistantLitDiffuseImageFilter(directionX, directionY, directionZ, r, g, b, a, surfaceScale, kd)` | Directional diffuse light. |
+| `newPointLitDiffuseImageFilter(x, y, z, r, g, b, a, surfaceScale, kd)` | Point diffuse light. |
+| `newSpotLitDiffuseImageFilter(x, y, z, targetX, targetY, targetZ, exponent, cutoffAngle, r, g, b, a, surfaceScale, kd)` | Spot diffuse light. |
+| `newDistantLitSpecularImageFilter(directionX, directionY, directionZ, r, g, b, a, surfaceScale, ks, shininess)` | Directional specular light. |
+| `newPointLitSpecularImageFilter(x, y, z, r, g, b, a, surfaceScale, ks, shininess)` | Point specular light. |
+| `newSpotLitSpecularImageFilter(x, y, z, targetX, targetY, targetZ, exponent, cutoffAngle, r, g, b, a, surfaceScale, ks, shininess)` | Spot specular light. |
+
+For diffuse filters, `kd` controls diffuse reflectance. For specular filters, `ks` controls specular reflectance and `shininess` controls highlight concentration. Spot cutoff angles are in degrees.
+
+### Combining effects
+
+Use `drawImageWithEffects` or `drawImageRectWithEffects` to apply an image filter and a color filter in one draw call. Both filters are required for these combined methods. Use the single-filter methods when only one filter is needed; this avoids passing `nil` from Luau.
+
+~~~lua
+local blur = skia.newBlurImageFilter(3, 3)
+local shadow = skia.newDropShadowImageFilter(0, 5, 4, 4, 0, 0, 0, 140)
+local blurAndShadow = skia.composeImageFilters(shadow, blur)
+
+local grayscale = skia.newGrayscaleColorFilter()
+local tint = skia.newTintColorFilter(255, 220, 180)
+local warmGray = skia.composeColorFilters(tint, grayscale)
+
+-- Apply both filters while preserving the original image.
+canvas:drawImageWithEffects(image, 30, 30, blurAndShadow, warmGray)
+
+-- Apply filters to a cropped/scaled source rectangle.
+canvas:drawImageRectWithEffects(
+    image,
+    0, 0, image:width(), image:height(),
+    220, 30, 240, 160,
+    blurAndShadow, warmGray
+)
+
+blurAndShadow:release()
+shadow:release()
+blur:release()
+warmGray:release()
+tint:release()
+grayscale:release()
+~~~
+
+The single-filter alternatives are `drawImageWithImageFilter`, `drawImageWithColorFilter`, `drawImageRectWithImageFilter`, and `drawImageRectWithColorFilter`. The combined methods are `drawImageWithEffects` and `drawImageRectWithEffects`.
+
+Filters can be reused across multiple draws. Release each filter when it is no longer needed. Composed filters own their composed native object, so the source filters can be released independently after composition.
+
 ## Text
 
 `drawText(text, x, y, r, g, b, a)` draws using the default 24-pixel font. The y-coordinate is the text baseline.

@@ -37,11 +37,15 @@ The scheduler does not make a synchronous native call or HTTP request asynchrono
 
 ## Native code generation
 
-Luau's optional native code generation backend can compile selected functions to machine code on supported x64 and ARM64 targets. It can help compute-heavy Luau code, but it does not make native library calls or I/O faster by itself.
+Infrared enables Luau's native code generation backend when it creates a runtime VM. On supported x64 and ARM64 hosts, the Luau CodeGen component compiles eligible functions to machine code as their bytecode chunks load. Functions the compiler leaves uncompiled continue to run through the normal bytecode interpreter. If the host CPU or operating system cannot support native execution, Infrared falls back to the interpreter rather than failing to create the VM.
 
-Infrared does not currently enable native code generation. The Go binding used by this runtime includes the Luau VM and compiler, but not the separate `Luau.CodeGen` backend or its C API integration. The VM loader in this build rejects bytecode marked with native-module or native-function flags. Adding `--!native` or `@native` to affected scripts can therefore cause them to fail to load.
+NCG primarily helps compute-heavy Luau code: numeric loops, transforms, procedural generation, and other work that spends time executing Luau instructions. It does not make an expensive native library call, file operation, network request, or GPU operation faster by itself. Those paths are governed by their own FFI, batching, and I/O costs.
 
-A complete NCG implementation would need to build the upstream CodeGen sources, expose the API through the Go binding, create a CodeGen state for each VM, and test executable memory allocation and protection on each supported operating system. Infrared has not completed that integration.
+Infrared uses Luau's normal native-compilation selection policy. Cold functions are not forced into machine code by default, which avoids unnecessary startup work and executable-code memory. The underlying Go VM API exposes `WithNativeCodeGenColdFunctions(true)` when a host deliberately wants to compile cold functions too. It also exposes `WithNativeCodeGenOnlyNativeModules(true)` for hosts that want to restrict compilation to chunks/functions explicitly marked for native compilation.
+
+The `@infrared/luau` module creates VMs with NCG enabled. Its VM objects expose `NativeCodeGenEnabled()` and `NativeCodeGenStats()` so scripts can inspect whether native execution is active and how much code has been compiled. NCG compilation is performed when chunks load, including modules loaded through `require()`; it is not currently an adaptive runtime tiering/JIT system that recompiles functions after they become hot.
+
+These timings are workload-dependent. Benchmark your own code with NCG enabled and disabled before assuming every script will improve.
 
 ## Writing efficient Luau
 

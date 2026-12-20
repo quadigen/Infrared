@@ -182,6 +182,12 @@ func TestSkiaImageAndPathBindingsFromLuau(t *testing.T) {
 	for _, register := range []func() error{
 		func() error { return processor.RegisterUserdata[*SkiaCanvas](registry, runtime, "SkiaCanvas") },
 		func() error { return processor.RegisterUserdata[*SkiaImage](registry, runtime, "SkiaImage") },
+		func() error {
+			return processor.RegisterUserdata[*SkiaImageFilter](registry, runtime, "SkiaImageFilter")
+		},
+		func() error {
+			return processor.RegisterUserdata[*SkiaColorFilter](registry, runtime, "SkiaColorFilter")
+		},
 		func() error { return processor.RegisterUserdata[*SkiaPath](registry, runtime, "SkiaPath") },
 		func() error { return registry.Register("@infrared/skia", &Skia{}) },
 	} {

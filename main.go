@@ -80,6 +80,12 @@ func InstallRequireWithNativeArtifacts(v *vm.VM, modules fs.FS, assets fs.FS, na
 	if err := processor.RegisterUserdata[*libs.SkiaImage](registry, v, "SkiaImage"); err != nil {
 		return err
 	}
+	if err := processor.RegisterUserdata[*libs.SkiaImageFilter](registry, v, "SkiaImageFilter"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.SkiaColorFilter](registry, v, "SkiaColorFilter"); err != nil {
+		return err
+	}
 	if err := processor.RegisterUserdata[*libs.SkiaPath](registry, v, "SkiaPath"); err != nil {
 		return err
 	}
@@ -254,7 +260,7 @@ func runBundledExecutable(executable *bundle.Executable, args []string) error {
 		return fmt.Errorf("bundle entry point metadata is missing: %w", err)
 	}
 
-	v, err := vm.New()
+	v, err := vm.New(vm.WithNativeCodeGen(true))
 	if err != nil {
 		return err
 	}
@@ -548,10 +554,17 @@ func main() {
 	}
 
 	if len(os.Args) < 2 {
-		panic("usage: infrared <script.luau> [args...] | infrared --compile <script.luau> [output.luauc] | infrared --run-bytecode <script.luauc> | infrared --link-native <output.irn> <object.o>... | infrared --bundle <script.luau> <output-executable> [asset-directory] [--native archive.irn] | infrared --run-bundle <executable>")
+		panic("usage: infrared <script.luau> [args...] | infrared build [--target os/arch] [script.luau] | infrared --compile <script.luau> [output.luauc] | infrared --run-bytecode <script.luauc> | infrared --link-native <output.irn> <object.o>... | infrared --bundle <script.luau> <output-executable> [asset-directory] [--native archive.irn] | infrared --run-bundle <executable>")
 	}
 
 	switch os.Args[1] {
+	case "build":
+		if err := buildCommand(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "infrared build:", err)
+			os.Exit(1)
+		}
+		return
+
 	case "init":
 		root := "."
 		if len(os.Args) > 2 {
@@ -697,7 +710,7 @@ func main() {
 		panic(err)
 	}
 
-	v, err := vm.New()
+	v, err := vm.New(vm.WithNativeCodeGen(true))
 	if err != nil {
 		panic(err)
 	}

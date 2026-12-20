@@ -31,6 +31,12 @@ func TestGraphicsModulesRegisterWithProcessor(t *testing.T) {
 	if err := processor.RegisterUserdata[*SkiaImage](registry, runtime, "SkiaImage"); err != nil {
 		t.Fatal(err)
 	}
+	if err := processor.RegisterUserdata[*SkiaImageFilter](registry, runtime, "SkiaImageFilter"); err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.RegisterUserdata[*SkiaColorFilter](registry, runtime, "SkiaColorFilter"); err != nil {
+		t.Fatal(err)
+	}
 	if err := processor.RegisterUserdata[*SkiaPath](registry, runtime, "SkiaPath"); err != nil {
 		t.Fatal(err)
 	}

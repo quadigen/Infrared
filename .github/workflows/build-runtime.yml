@@ -22,17 +22,39 @@ jobs:
             goos: linux
             goarch: amd64
             build_tags: goffi_cgo_dl
+          - label: Linux ARM64
+            runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            goos: linux
+            goarch: arm64
+            build_tags: goffi_cgo_dl
           - label: Windows x86_64
             runner: windows-latest
             platform: windows-amd64
             goos: windows
             goarch: amd64
             build_tags: ""
-          - label: macOS
-            runner: macos-latest
-            platform: macos-native
+            msystem: UCRT64
+            msys_packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang
+          - label: Windows ARM64
+            runner: windows-11-arm
+            platform: windows-arm64
+            goos: windows
+            goarch: arm64
+            build_tags: ""
+            msystem: CLANGARM64
+            msys_packages: mingw-w64-clang-aarch64-clang
+          - label: macOS x86_64
+            runner: macos-15-intel
+            platform: macos-amd64
             goos: darwin
-            goarch: native
+            goarch: amd64
+            build_tags: ""
+          - label: macOS ARM64
+            runner: macos-latest
+            platform: macos-arm64
+            goos: darwin
+            goarch: arm64
             build_tags: ""
 
     steps:
@@ -47,7 +69,6 @@ jobs:
 
       - name: Install MoltenVK
         if: runner.os == 'macOS'
-        shell: bash
         run: |
           brew install molten-vk
           echo "CGO_LDFLAGS=-L$(brew --prefix molten-vk)/lib ${CGO_LDFLAGS:-}" >> "$GITHUB_ENV"
@@ -62,10 +83,64 @@ jobs:
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
+          msystem: ${{ matrix.msystem }}
           path-type: inherit
           update: true
-          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang
+          install: ${{ matrix.msys_packages }}
+
+      - name: Configure Linux SkiaSharp loader path
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          skia_dir="$(go list -m -f '{{.Dir}}' github.com/hoonfeng/goskia)"
+          echo "LD_LIBRARY_PATH=$skia_dir/skia/lib/linux_$GOARCH:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Configure macOS SkiaSharp loader path
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          skia_dir="$(go list -m -f '{{.Dir}}' github.com/hoonfeng/goskia)"
+          echo "DYLD_LIBRARY_PATH=$skia_dir/skia/lib/darwin_$GOARCH:${DYLD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Configure Windows SkiaSharp loader path
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          skia_dir="$(go list -m -f '{{.Dir}}' github.com/hoonfeng/goskia)"
+          skia_path="$(cygpath -w "$skia_dir/skia/lib/windows_$GOARCH")"
+          echo "$skia_path" >> "$GITHUB_PATH"
+
+      - name: Test runtime packages (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          BUILD_TAGS: ${{ matrix.build_tags }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BUILD_TAGS" ]; then
+            go test -tags "$BUILD_TAGS" ./...
+          else
+            go test ./...
+          fi
+
+      - name: Test runtime packages (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          BUILD_TAGS: ${{ matrix.build_tags }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BUILD_TAGS" ]; then
+            go test -tags "$BUILD_TAGS" ./...
+          else
+            go test ./...
+          fi
 
       - name: Build runtime and stage native libraries (Linux/macOS)
         if: runner.os != 'Windows'
@@ -92,63 +167,5 @@ jobs:
         with:
           name: infrared-${{ matrix.platform }}
           path: dist/
-          if-no-files-found: error
-          retention-days: 14
-
-  android:
-    name: Build Android arm64
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android NDK
-        run: sdkmanager "ndk;27.2.12479018"
-
-      - name: Build Android runtime
-        env:
-          GOOS: android
-          GOARCH: arm64
-          CGO_ENABLED: "1"
-        run: |
-          set -euo pipefail
-          ndk="$ANDROID_HOME/ndk/27.2.12479018"
-          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-
-          export ANDROID_NDK_CC="$toolchain/aarch64-linux-android24-clang"
-          # vulkan-go adds -mfpu=vfp for all Android targets; that flag is ARM32-only.
-          cc_wrapper="$RUNNER_TEMP/android-arm64-cc"
-          cat > "$cc_wrapper" <<'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          args=()
-          for arg in "$@"; do
-            if [ "$arg" != "-mfpu=vfp" ]; then
-              args+=("$arg")
-            fi
-          done
-          exec "$ANDROID_NDK_CC" "${args[@]}"
-          EOF
-          chmod +x "$cc_wrapper"
-          export CC="$cc_wrapper"
-          export CXX="$toolchain/aarch64-linux-android24-clang++"
-
-          mkdir -p dist
-          go build -trimpath -o dist/infrared .
-
-      - name: Upload Android runtime
-        uses: actions/upload-artifact@v7
-        with:
-          name: infrared-android-arm64
-          path: dist/infrared
           if-no-files-found: error
           retention-days: 14

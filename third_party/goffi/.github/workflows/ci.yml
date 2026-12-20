@@ -1,0 +1,1170 @@
+name: CI
+
+# Testing strategy:
+# - Tests run natively on Linux, Windows and macOS, each on amd64 and arm64,
+#   with CGO_ENABLED=0 (fakecgo) and CGO_ENABLED=1, on the go.mod minimum
+#   (setup-go reads go-version-file, pinned with GOTOOLCHAIN=local); Go tip
+#   runs as an informational job
+# - Linux also runs the opt-in cgo dl bridge (-tags goffi_cgo_dl) in every
+#   link mode, against older glibc, and next to other cgo code (#72)
+# - Other targets are cross-compiled and linted via GOOS/GOARCH (Android in
+#   its informational android-cross job)
+# - Go minimum: the `go` line in go.mod (setup-go reads go-version-file)
+#
+# Branch strategy (GitHub Flow): short-lived branches, pull requests into
+# main; main is protected and must pass "CI Success".
+
+on:
+  push:
+    branches:
+      - main
+      - 'experiment/**'  # goffi uses experiment/** for prototypes
+      - 'feature/**'
+      - 'release/**'
+      - 'hotfix/**'
+  pull_request:
+    branches:
+      - main
+  # Weekly run: toolchain changes (Go stable and tip) can break goffi without
+  # any commit here.
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  # Linting - Fast fail on code quality issues
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: 0  # goffi uses fakecgo with build tag !cgo
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Verify dependencies
+        run: go mod verify
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+          args: --config=.golangci.yml --timeout=5m
+
+  # Lint every other supported target. goffi is pure Go, so with
+  # CGO_ENABLED=0 GOOS/GOARCH select exactly the files a build for that
+  # target compiles; linux/amd64 with CGO_ENABLED=1 covers the cgo-only
+  # files, once in the default profile and once under -tags goffi_cgo_dl, which
+  # swaps the Linux dl stubs for the cgo bridge. A typecheck error makes golangci-lint exit non-zero, so a target
+  # that does not compile cannot pass as "0 issues". Android is linted in the
+  # informational android-cross job.
+  lint-targets:
+    name: Lint - ${{ matrix.goos }}/${{ matrix.goarch }} (cgo=${{ matrix.cgo }}${{ matrix.tags && format(', -tags {0}', matrix.tags) || '' }})
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64, cgo: '1' }
+          - { goos: linux, goarch: amd64, cgo: '1', tags: goffi_cgo_dl }
+          - { goos: linux, goarch: arm64, cgo: '0' }
+          - { goos: darwin, goarch: amd64, cgo: '0' }
+          - { goos: darwin, goarch: arm64, cgo: '0' }
+          - { goos: windows, goarch: amd64, cgo: '0' }
+          - { goos: windows, goarch: arm64, cgo: '0' }
+          - { goos: freebsd, goarch: amd64, cgo: '0' }
+          - { goos: freebsd, goarch: arm64, cgo: '0' }
+          - { goos: netbsd, goarch: amd64, cgo: '0' }
+          - { goos: netbsd, goarch: arm64, cgo: '0' }
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: ${{ matrix.cgo }}
+          # FreeBSD needs fakecgo compiled as std for //go:cgo_export_dynamic.
+          GOFLAGS: ${{ matrix.goos == 'freebsd' && '-gcflags=github.com/go-webgpu/goffi/internal/fakecgo=-std' || '' }}
+        with:
+          version: latest
+          args: --config=.golangci.yml --timeout=5m ${{ matrix.tags && format('--build-tags={0}', matrix.tags) || '' }}
+
+  # Code formatting check
+  formatting:
+    name: Code Formatting
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: 0  # goffi is zero-CGO library
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        run: |
+          if [ -n "$(gofmt -l .)" ]; then
+            echo "ERROR: The following files are not formatted:"
+            gofmt -l .
+            echo ""
+            echo "Run 'go fmt ./...' to fix formatting issues."
+            exit 1
+          fi
+          echo "All files are properly formatted ✓"
+
+      # goffi is MIT; Apache-2.0 headers belong only on code derived from
+      # ebitengine/purego, with its copyright line (see the script).
+      - name: Check license headers
+        run: sh scripts/check-spdx.sh
+
+  # Platform matrix - every target purego supports under CGO_ENABLED=0.
+  #
+  # scripts/check-platforms.sh owns the table and asserts the capability tier
+  # each target claims in docs/PLATFORMS.md:
+  #   - "full"/"nocb"/"load" targets must compile AND link a consumer binary;
+  #   - targets whose callbacks come from goffi's own assembly must resolve
+  #     ffi.callbackTrampoline to a TEXT symbol (a .s file with a narrower
+  #     build constraint than its .go file still compiles and links);
+  #   - "pending" targets must still fail, so the published table cannot go
+  #     stale without CI noticing.
+  #
+  # The script proves build, link and the callback symbol. Runtime evidence
+  # per target is separate (the test matrix, the BSD VMs) and is what the
+  # Verification column of docs/PLATFORMS.md states.
+  platform-matrix:
+    name: Platform Matrix
+    runs-on: ubuntu-latest
+    needs: [lint, formatting]
+    env:
+      CGO_ENABLED: 0
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check platform matrix
+        run: scripts/check-platforms.sh
+
+      # Regression checks for targets without a hosted runner:
+      # - every test package must compile and link for FreeBSD (-exec=/bin/true
+      #   builds the test binaries without running them).
+      # - FreeBSD binaries must depend on libthr.so.3, not libpthread.so, which
+      #   is only a development symlink (ships with FreeBSD-clibs-dev).
+      # - internal/fakecgo asserts the NetBSD stack_t/mutex/cond layouts at
+      #   compile time, so vetting its tests for netbsd catches a drift.
+      - name: FreeBSD test build and DT_NEEDED, NetBSD fakecgo layouts
+        run: |
+          for arch in amd64 arm64; do
+            GOOS=freebsd GOARCH=$arch go test -exec=/bin/true -count=1 \
+              -gcflags="github.com/go-webgpu/goffi/internal/fakecgo=-std" ./...
+            bin="$RUNNER_TEMP/ffi-freebsd-$arch.test"
+            GOOS=freebsd GOARCH=$arch go test -c -o "$bin" \
+              -gcflags="github.com/go-webgpu/goffi/internal/fakecgo=-std" ./ffi
+            needed=$(readelf -d "$bin" | grep NEEDED)
+            echo "freebsd/$arch:"
+            echo "$needed"
+            if ! echo "$needed" | grep -q '\[libthr\.so\.3\]'; then
+              echo "❌ freebsd/$arch: libthr.so.3 missing from DT_NEEDED"
+              exit 1
+            fi
+            if echo "$needed" | grep -q '\[libpthread\.so\]'; then
+              echo "❌ freebsd/$arch: depends on libpthread.so"
+              exit 1
+            fi
+            GOOS=netbsd GOARCH=$arch go vet ./internal/fakecgo
+            echo "✅ netbsd/$arch fakecgo layouts"
+          done
+
+  # goffi and purego in one CGO_ENABLED=0 program. Both ship a fakecgo, and
+  # two copies cannot link together; -tags nofakecgo drops goffi's so that
+  # purego's runtime/cgo stand-in serves both libraries.
+  purego-coexistence:
+    name: purego coexistence (-tags nofakecgo)
+    runs-on: ubuntu-latest
+    needs: [lint, formatting]
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          path: goffi
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: goffi/go.mod
+          cache-dependency-path: goffi/go.sum
+
+      - name: Build and run a program importing goffi and purego together
+        run: |
+          set -euo pipefail
+          mkdir coexist && cd coexist
+          cat > main.go <<'EOF'
+          package main
+
+          import (
+          	"fmt"
+          	"os"
+          	"unsafe"
+
+          	"github.com/ebitengine/purego"
+          	"github.com/go-webgpu/goffi/ffi"
+          	"github.com/go-webgpu/goffi/types"
+          )
+
+          func main() {
+          	// purego side
+          	libc, err := purego.Dlopen("libc.so.6", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+          	if err != nil {
+          		fmt.Println("purego Dlopen:", err)
+          		os.Exit(1)
+          	}
+          	var getpid func() int32
+          	purego.RegisterLibFunc(&getpid, libc, "getpid")
+
+          	// goffi side
+          	h, err := ffi.LoadLibrary("libc.so.6")
+          	if err != nil {
+          		fmt.Println("goffi LoadLibrary:", err)
+          		os.Exit(1)
+          	}
+          	sym, err := ffi.GetSymbol(h, "getpid")
+          	if err != nil {
+          		fmt.Println("goffi GetSymbol:", err)
+          		os.Exit(1)
+          	}
+          	cif := &types.CallInterface{}
+          	if err = ffi.PrepareCallInterface(cif, types.DefaultCall, types.SInt32TypeDescriptor, nil); err != nil {
+          		fmt.Println("goffi PrepareCallInterface:", err)
+          		os.Exit(1)
+          	}
+          	var pid int32
+          	if _, err = ffi.CallFunction(cif, sym, unsafe.Pointer(&pid), nil); err != nil {
+          		fmt.Println("goffi CallFunction:", err)
+          		os.Exit(1)
+          	}
+
+          	want := int32(os.Getpid())
+          	fmt.Println("purego getpid =", getpid(), "goffi getpid =", pid, "os.Getpid =", want)
+          	if getpid() != want || pid != want {
+          		os.Exit(1)
+          	}
+          	fmt.Println("COEXIST-OK")
+          }
+          EOF
+          go mod init coexist
+          go mod edit -replace github.com/go-webgpu/goffi=../goffi
+          GOFLAGS=-mod=mod go get github.com/go-webgpu/goffi/ffi
+          GOFLAGS=-mod=mod go get github.com/ebitengine/purego@v0.11.3
+          CGO_ENABLED=0 go build -tags nofakecgo -o coexist .
+          ./coexist | tee out.txt
+          grep -q COEXIST-OK out.txt
+
+  # Android arm64/API 29+ source, ABI, cgo-mode, and ELF regression checks.
+  # The Go line is pinned to the audited patch release: runtime/cgo startup
+  # and TLS details are part of this platform contract, so the script below
+  # fails closed on any other toolchain.
+  #
+  # Informational, not a merge gate: Android is a preview platform (README,
+  # docs/ANDROID.md), not production code. A failure here is visible on the PR
+  # but does not block CI Success and is not a required check. Do not add
+  # continue-on-error: that would paint a broken Android build green. Put the
+  # job back into ci-success.needs (and branch protection) once Android leaves
+  # preview, i.e. after the physical-device startup validation that
+  # docs/ANDROID.md requires.
+  android-cross:
+    name: Android arm64 (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    needs: [lint, formatting]
+    env:
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.27.5']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+          cache: true
+
+      # setup-android installs `tools platform-tools` by default. Google's SDK
+      # repository no longer lists the obsolete `tools` package, so
+      # `sdkmanager tools` exits 1 and fails the step
+      # (android-actions/setup-android#537). Nothing here uses `tools`; request
+      # only platform-tools. The NDK is installed explicitly below.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK r29
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Check Android arm64
+        run: scripts/check-android-arm64.sh
+
+      - name: Lint android/arm64
+        if: matrix.go == '1.27.5'
+        uses: golangci/golangci-lint-action@v8
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+        with:
+          version: latest
+          args: --config=.golangci.yml --timeout=5m
+
+  # Unit tests on every production target with a hosted runner, with the
+  # minimum Go version from go.mod.
+  # Tested under both CGO_ENABLED=0 (fakecgo path) and CGO_ENABLED=1 (real
+  # runtime/cgo path). Both modes must pass identically; CGO_ENABLED=0 is the
+  # primary path used by the gogpu ecosystem and must not regress.
+  test:
+    name: Test - ${{ matrix.os }} (cgo=${{ matrix.cgo }})
+    runs-on: ${{ matrix.os }}
+    needs: [lint, formatting]
+    permissions:
+      contents: read
+      id-token: write  # Required for Codecov OIDC tokenless upload
+    env:
+      CGO_ENABLED: ${{ matrix.cgo }}
+      GOTOOLCHAIN: local
+      # The C-backed end-to-end tests (ffi/testdata/structtest.c: struct,
+      # variadic and callback float ABI) build their library with the runner's
+      # C compiler. Require one for the runner's own architecture wherever it
+      # exists, so losing it fails the job instead of turning those tests into
+      # skips. windows-11-arm only has an x86-64 MinGW gcc, which cannot build
+      # a DLL an arm64 process can load; there the tests skip and say why.
+      GOFFI_REQUIRE_TESTLIB: ${{ matrix.os != 'windows-11-arm' && '1' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every production target with a GitHub-hosted runner runs natively:
+        # linux, windows and darwin, each on amd64 and arm64.
+        # macos-latest is Apple Silicon; macos-15-intel is darwin/amd64.
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
+        cgo: ['0', '1']
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Verify dependencies
+        run: go mod verify
+
+      # Note: go vet is included in golangci-lint job (with proper exclusions)
+      # Running it separately would fail on assembly code and unsafe.Pointer usage
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          # Note: Race detector requires CGO_ENABLED=1, so we run it separately
+          # Go automatically selects platform-specific files via build tags
+          # Test only main packages to avoid coverage dilution from platform-specific files
+          go test -v -coverprofile=coverage.txt -covermode=atomic ./ffi ./types
+
+      # The internal packages have their own tests (internal/fakecgo,
+      # internal/arch/amd64, internal/arch/arm64 on the arm64 macOS runner)
+      # that the coverage step above deliberately leaves out. Run
+      # them separately, without coverage, so they still gate every OS and cgo
+      # mode: TestSighowMatchesSystemHeaders in internal/fakecgo only means
+      # something when it runs against the real <signal.h> of each OS.
+      - name: Run internal package tests
+        shell: bash
+        run: go test -count=1 -v ./internal/...
+
+      # fakecgo's assembly bridges the C ABI and Go's ABIInternal by hand.
+      # Unoptimized builds (-N -l) are how debuggers build, and they spill
+      # register arguments to stack slots that optimized builds never touch: an
+      # unoptimized threadentry wrote its argument over the BX the trampoline
+      # saved for the C caller, and on darwin/amd64 _pthread_start then read the
+      # exiting thread's handle from BX and hung (#123). The regression test
+      # TestThreadEntryTrampolinePreservesBX fails on unfixed code in default
+      # builds too; this leg additionally runs the whole fakecgo suite
+      # unoptimized, the way the reporter hit the bug on an Intel Mac.
+      - name: Run fakecgo tests unoptimized (-N -l)
+        if: matrix.cgo == '0' && (matrix.os == 'macos-15-intel' || matrix.os == 'ubuntu-latest')
+        shell: bash
+        run: go test -count=1 "-gcflags=all=-N -l" ./internal/fakecgo
+      # The same obligation on arm64: the caller reserves the argument spill
+      # slots, and an unoptimized arm64 callee wrote its second argument over
+      # the first word of the C caller's frame where the trampoline declared no
+      # frame (TASK-110). TestTrampolinesReserveSpillSlots fails on unfixed code in
+      # default builds too, because the probe callee takes the address of its
+      # arguments; this leg additionally runs the whole fakecgo suite
+      # unoptimized. The native arm64 runners are the oracle: ubuntu-24.04-arm
+      # for linux/arm64 and macos-latest (Apple Silicon) for darwin/arm64.
+      - name: Run fakecgo tests unoptimized (-N -l, arm64)
+        if: matrix.cgo == '0' && (matrix.os == 'ubuntu-24.04-arm' || matrix.os == 'macos-latest')
+        shell: bash
+        run: go test -count=1 "-gcflags=all=-N -l" ./internal/fakecgo
+
+      # The race detector needs cgo. -race also turns on checkptr, which
+      # stops the test when an unsafe.Pointer conversion reaches past a Go
+      # allocation: the kind of bug code that copies arguments and results
+      # between Go memory and C registers is prone to. windows/arm64 has no
+      # race detector.
+      - name: Run tests with the race detector (cgo=1)
+        if: matrix.cgo == '1' && matrix.os != 'windows-11-arm'
+        shell: bash
+        run: go test -race -count=1 ./...
+
+      # With CGO_ENABLED=1 the linker picks internal or external linking
+      # depending on what else the program contains: goffi's tests on their
+      # own link internally, while any other cgo package, c-shared or
+      # c-archive forces external linking (#72). Run the suite in both modes so
+      # neither can break unnoticed. windows-11-arm has no arm64 C toolchain
+      # for external linking. Both modes run even if the first one fails.
+      # On Linux the default profile links internally only, which the steps
+      # above already run; both modes run there under -tags goffi_cgo_dl, in
+      # the test-cgo-dl job.
+      - name: Run tests with external and internal linking (CGO_ENABLED=1)
+        if: matrix.cgo == '1' && matrix.os != 'windows-11-arm' && runner.os != 'Linux'
+        shell: bash
+        run: |
+          failed=""
+          go test -count=1 -ldflags=-linkmode=external ./... || failed="$failed external"
+          go test -count=1 -ldflags=-linkmode=internal ./... || failed="$failed internal"
+          if [ -n "$failed" ]; then
+            echo "FAIL (-linkmode):$failed"
+            exit 1
+          fi
+
+      # As a normal user TestSetuidEtc can only check that syscall.Set*id
+      # fails with EPERM instead of panicking. As root it checks that every
+      # thread of the process got the new credentials (glibc setxid
+      # broadcast). Build as the runner user, run only the binary under sudo
+      # so root never writes into the Go build/module caches.
+      - name: Run fakecgo set*id tests as root (Linux, CGO_ENABLED=0)
+        if: runner.os == 'Linux' && matrix.cgo == '0'
+        run: |
+          go test -c -o "$RUNNER_TEMP/fakecgo.test" ./internal/fakecgo
+          sudo "$RUNNER_TEMP/fakecgo.test" -test.count=1 -test.v -test.run 'TestAllThreadsSyscall|TestSetuidEtc|TestThreadEntryReturn'
+
+      # -tags nofakecgo without purego (or another cgo runtime) in the binary:
+      # LoadLibrary and GetSymbol must report it, not die in runtime.cgocall.
+      - name: nofakecgo without a cgo runtime reports an error (Linux, cgo=0)
+        if: runner.os == 'Linux' && matrix.cgo == '0'
+        run: go run -tags nofakecgo ./internal/nofakecgocheck
+
+      - name: Display coverage summary
+        shell: bash
+        run: |
+          echo "Coverage summary for ${{ matrix.os }}:"
+          go tool cover -func=coverage.txt | tail -1
+
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.os }}-cgo${{ matrix.cgo }}
+          path: coverage.txt
+          retention-days: 7
+
+      - name: Upload coverage to Codecov (Linux, CGO_ENABLED=0)
+        if: matrix.os == 'ubuntu-latest' && matrix.cgo == '0'
+        uses: codecov/codecov-action@v5
+        with:
+          use_oidc: true
+          slug: go-webgpu/goffi
+          files: ./coverage.txt
+          flags: unittests
+          name: codecov-goffi
+          fail_ci_if_error: false
+          verbose: true
+
+  # NOTE: Race detection requires CGO_ENABLED=1, so the cgo=1 entries of the
+  # test matrix also run the suite with -race (real runtime/cgo path).
+  # fakecgo (CGO_ENABLED=0) is gated by `//go:build !cgo` and therefore not
+  # compiled in cgo mode.
+  #
+  # The test job reads the go.mod minimum (setup-go go-version-file); the
+  # test-go-stable job runs the same matrix on the stable alias, so the
+  # supported window is covered and the next Go release joins it without a
+  # workflow edit. fakecgo and the assembly depend on runtime and compiler
+  # internals that change between releases, hence both legs with
+  # GOTOOLCHAIN=local.
+
+  test-go-stable:
+    name: Test - Go stable - ${{ matrix.os }} (cgo=${{ matrix.cgo }})
+    runs-on: ${{ matrix.os }}
+    needs: [lint, formatting]
+    env:
+      CGO_ENABLED: ${{ matrix.cgo }}
+      GOFFI_REQUIRE_TESTLIB: ${{ matrix.os != 'windows-11-arm' && '1' || '' }} # see the test job
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
+        cgo: ['0', '1']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run tests
+        shell: bash
+        run: |
+          go version
+          go test -count=1 ./...
+
+      # See the race step in the test job.
+      - name: Run tests with the race detector (cgo=1)
+        if: matrix.cgo == '1' && matrix.os != 'windows-11-arm'
+        shell: bash
+        run: go test -race -count=1 ./...
+
+      - name: Run tests with external and internal linking (CGO_ENABLED=1)
+        if: matrix.cgo == '1' && matrix.os != 'windows-11-arm' && runner.os != 'Linux' # see the test job
+        shell: bash
+        run: |
+          failed=""
+          go test -count=1 -ldflags=-linkmode=external ./... || failed="$failed external"
+          go test -count=1 -ldflags=-linkmode=internal ./... || failed="$failed internal"
+          if [ -n "$failed" ]; then
+            echo "FAIL (-linkmode):$failed"
+            exit 1
+          fi
+
+  # goffi in one program with other code that calls C (#72): purego and an
+  # ordinary cgo package, in every link mode (scripts/run-linktest.sh). On
+  # Linux the script links them under -tags goffi_cgo_dl, and checks that a
+  # goffi-only CGO_ENABLED=1 build links internally without the tag and
+  # externally with it. testdata/linktest is its own module, so purego never
+  # enters goffi's go.mod. Windows has no dynamic-import stubs and is not
+  # affected.
+  link-compat:
+    name: Link compat - ${{ matrix.os }} - Go ${{ matrix.go }}
+    runs-on: ${{ matrix.os }}
+    needs: [lint, formatting]
+    env:
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+        go: [minimum, stable]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go (go.mod minimum)
+        if: matrix.go == 'minimum'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: testdata/linktest/go.sum
+
+      - name: Set up Go (stable)
+        if: matrix.go == 'stable'
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+          cache-dependency-path: testdata/linktest/go.sum
+
+      - name: Run linktest
+        run: sh scripts/run-linktest.sh
+
+  # The cgo dl bridge (-tags goffi_cgo_dl) on the hosted Linux runners, amd64
+  # and arm64: the suite, the race detector, and both link modes, which the
+  # default profile cannot pass (#72). link-compat runs the coexistence cases
+  # under the same tag.
+  test-cgo-dl:
+    name: Test - goffi_cgo_dl - ${{ matrix.os }} - Go ${{ matrix.go }}
+    runs-on: ${{ matrix.os }}
+    needs: [lint, formatting]
+    env:
+      CGO_ENABLED: '1'
+      GOFLAGS: -tags=goffi_cgo_dl
+      GOFFI_REQUIRE_TESTLIB: '1' # see the test job
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        go: [minimum, stable]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go (go.mod minimum)
+        if: matrix.go == 'minimum'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Set up Go (stable)
+        if: matrix.go == 'stable'
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run tests
+        run: go test -count=1 ./...
+
+      - name: Run tests with the race detector
+        run: go test -race -count=1 ./...
+
+      - name: Run tests with external and internal linking
+        run: |
+          failed=""
+          go test -count=1 -ldflags=-linkmode=external ./... || failed="$failed external"
+          go test -count=1 -ldflags=-linkmode=internal ./... || failed="$failed internal"
+          if [ -n "$failed" ]; then
+            echo "FAIL (-linkmode):$failed"
+            exit 1
+          fi
+
+  # The Linux runners have glibc 2.36 or newer, while the cgo bridge is built
+  # by the C compiler against the C library it finds. Build it with gcc
+  # against older ones: glibc 2.35, which keeps GNU names such as RTLD_DEFAULT
+  # behind _GNU_SOURCE, and glibc 2.28, from before 2.34 moved dlopen into
+  # libc.so.6, where -ldl must find the real libdl.so.2. Each runs the default
+  # profile's suite, the bridge's suite in both link modes, and the linktest.
+  test-older-glibc:
+    name: Test - glibc ${{ matrix.glibc }} (${{ matrix.image }}, gcc, cgo=1)
+    runs-on: ubuntu-latest
+    needs: [lint, formatting]
+    container: ${{ matrix.image }}
+    env:
+      CGO_ENABLED: '1'
+      GOFFI_REQUIRE_TESTLIB: '1' # see the test job
+      GOTOOLCHAIN: local
+      # The steps run as root over a checkout the runner owns, so git refuses
+      # the VCS status that go build stamps (TestMuslInterpArtifacts builds).
+      GOFLAGS: -buildvcs=false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'ubuntu:22.04', glibc: '2.35' }
+          - { image: 'almalinux:8', glibc: '2.28' }
+    steps:
+      - name: Install gcc
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update
+            apt-get install -y --no-install-recommends ca-certificates git gcc libc6-dev
+          else
+            dnf install -y git gcc glibc-devel tar gzip
+          fi
+          ldd --version | head -1
+          gcc --version | head -1
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run tests (default profile)
+        run: go test -count=1 ./...
+
+      - name: Run tests with external and internal linking (-tags goffi_cgo_dl)
+        shell: bash
+        run: |
+          failed=""
+          go test -count=1 -tags goffi_cgo_dl -ldflags=-linkmode=external ./... || failed="$failed external"
+          go test -count=1 -tags goffi_cgo_dl -ldflags=-linkmode=internal ./... || failed="$failed internal"
+          if [ -n "$failed" ]; then
+            echo "FAIL (-linkmode):$failed"
+            exit 1
+          fi
+
+      - name: Run linktest
+        run: sh scripts/run-linktest.sh
+
+  # goffi_static removes dynamic loading and goffi_cgo_dl loads through cgo:
+  # a build with both must fail loudly (internal/dl/dl_tag_conflict.go), not
+  # let one tag win. Checked on amd64 and arm64, with and without cgo.
+  tag-conflict:
+    name: Tag conflict - goffi_static + goffi_cgo_dl - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    needs: [lint, formatting]
+    env:
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build with both tags must fail, naming the conflict
+        run: |
+          failed=""
+          for cgo in 0 1; do
+            if CGO_ENABLED=$cgo go build -tags goffi_static,goffi_cgo_dl ./... >build.log 2>&1; then
+              echo "cgo=$cgo: built with goffi_static and goffi_cgo_dl"
+              failed="$failed cgo=$cgo"
+            elif ! grep -q goffi_static_and_goffi_cgo_dl_cannot_be_combined build.log; then
+              echo "cgo=$cgo: failed without naming the conflict:"
+              cat build.log
+              failed="$failed cgo=$cgo"
+            else
+              echo "cgo=$cgo: ok"
+              cat build.log
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "FAIL:$failed"
+            exit 1
+          fi
+
+  # FreeBSD has no GitHub-hosted runner, so it runs in a VM. The cross-compile
+  # job proves FreeBSD builds; this job runs the tests there: the call path,
+  # callbacks and internal/fakecgo against FreeBSD's libc, libthr and kernel,
+  # and the C-backed end-to-end tests with the base system compiler.
+  test-freebsd:
+    name: Test - FreeBSD ${{ matrix.release }} - Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    needs: [lint, formatting]
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['15.1', '14.5']
+        go: ['1.27.5']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # The Go line is pinned to the 1.27.x patch and GOTOOLCHAIN=local is
+      # passed into the VM; bump the matrix entry when the next 1.27.x is
+      # checked.
+      - name: Resolve Go version
+        id: go
+        shell: bash
+        run: echo "version=go${{ matrix.go }}" >> "$GITHUB_OUTPUT"
+
+      - name: Test in FreeBSD ${{ matrix.release }}
+        uses: vmactions/freebsd-vm@v1.5.9
+        env:
+          GO_VERSION: ${{ steps.go.outputs.version }}
+          GOTOOLCHAIN: local
+        with:
+          release: ${{ matrix.release }}
+          envs: GO_VERSION GOTOOLCHAIN
+          prepare: |
+            fetch -o /tmp/go.tar.gz "https://go.dev/dl/${GO_VERSION}.freebsd-amd64.tar.gz"
+            rm -rf /usr/local/go
+            tar -C /usr/local -xzf /tmp/go.tar.gz
+          run: sh scripts/test-freebsd-vm.sh
+
+  # NetBSD has no hosted runner; runtime evidence comes from a VM, the same
+  # way it does for FreeBSD. The matrix pins the 1.27.x patch the VM installs
+  # (1.27.5); add more releases once the support settles.
+  test-netbsd:
+    name: Test - NetBSD ${{ matrix.release }} - Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    needs: [lint, formatting]
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['10.2']
+        go: ['1.27.5']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # The Go line is pinned to the 1.27.x patch and GOTOOLCHAIN=local is
+      # passed into the VM; bump the matrix entry when the next 1.27.x is
+      # checked.
+      - name: Resolve Go version
+        id: go
+        shell: bash
+        run: echo "version=go${{ matrix.go }}" >> "$GITHUB_OUTPUT"
+
+      - name: Test in NetBSD ${{ matrix.release }}
+        uses: vmactions/netbsd-vm@v1.5.3
+        env:
+          GO_VERSION: ${{ steps.go.outputs.version }}
+          GOTOOLCHAIN: local
+        with:
+          release: ${{ matrix.release }}
+          envs: GO_VERSION GOTOOLCHAIN
+          prepare: |
+            mkdir -p /usr/local
+            ftp -o /tmp/go.tar.gz "https://go.dev/dl/${GO_VERSION}.netbsd-amd64.tar.gz"
+            rm -rf /usr/local/go
+            tar -C /usr/local -xzf /tmp/go.tar.gz
+          run: sh scripts/test-netbsd-vm.sh
+
+  # Go tip, informational (not part of CI Success: tip can break for reasons
+  # outside goffi). It shows compiler and runtime changes before a release
+  # ships them, e.g. the amd64 LEAVE epilogue that made fakecgo's threadentry
+  # crash on Go 1.28 development builds in July 2026.
+  test-go-tip:
+    name: Test - Go tip - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    needs: [lint, formatting]
+    env:
+      GOFFI_REQUIRE_TESTLIB: '1' # see the test job
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go (bootstrap)
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install Go tip
+        run: |
+          go install golang.org/dl/gotip@latest
+          gotip download
+          echo "$(gotip env GOROOT)/bin" >> "$GITHUB_PATH"
+
+      - name: Run tests (CGO_ENABLED=0 and 1)
+        run: |
+          go version
+          CGO_ENABLED=0 go test -count=1 ./...
+          CGO_ENABLED=1 go test -count=1 ./...
+
+  # A default CGO_ENABLED=0 goffi build runs on musl once PT_INTERP names the
+  # musl loader: musl resolves the glibc SONAMEs (libc.so.6, libdl.so.2,
+  # libpthread.so.0) to itself through its reserved-name rule. This job pins
+  # the interpreter and the SONAME set, then executes cmd/musl-probe inside a
+  # real Alpine userland on both architectures, with a negative control.
+  musl-alpine:
+    name: Musl/Alpine - ${{ matrix.arch }} - Go ${{ matrix.go }}
+    runs-on: ${{ matrix.runner }}
+    needs: [lint, formatting]
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest,    go: minimum }
+          - { arch: amd64, runner: ubuntu-latest,    go: stable }
+          - { arch: arm64, runner: ubuntu-24.04-arm, go: minimum }
+          - { arch: arm64, runner: ubuntu-24.04-arm, go: stable }
+    env:
+      CGO_ENABLED: '0'
+      GOTOOLCHAIN: local
+      # Fail unless the probe ran through the kernel's PT_INTERP resolver
+      # (docker or chroot), never through the ld-musl fallback alone.
+      GOFFI_MUSL_REQUIRE_INTERP: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go (go.mod minimum)
+        if: matrix.go == 'minimum'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Set up Go (stable)
+        if: matrix.go == 'stable'
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Verify interpreter, SONAMEs and the Alpine runtime
+        run: scripts/check-musl.sh
+
+  benchmarks:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    needs: [lint, formatting]
+    env:
+      CGO_ENABLED: 0  # goffi is zero-CGO library
+      GOTOOLCHAIN: local
+      GOOS: linux
+      GOARCH: amd64
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Run benchmarks
+        run: |
+          echo "Running FFI overhead benchmarks..."
+          go test -bench=BenchmarkGoffi -benchmem -run=^$ ./ffi | tee bench.txt
+
+      - name: Validate performance regression
+        run: |
+          # Check FFI overhead is < 200ns (acceptable threshold)
+          overhead=$(grep "BenchmarkGoffiOverhead" bench.txt | awk '{print $3}' | sed 's/ns\/op//')
+          echo "FFI Overhead: ${overhead}ns/op"
+
+          if (( $(echo "$overhead > 200" | bc -l) )); then
+            echo "::warning::FFI overhead ($overhead ns/op) exceeds 200ns threshold"
+          else
+            echo "✅ FFI overhead within acceptable range"
+          fi
+
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks
+          path: bench.txt
+          retention-days: 30
+
+  # Quality gate - Coverage threshold enforcement
+  quality-gate:
+    name: Quality Gate
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Download coverage reports
+        uses: actions/download-artifact@v4
+        with:
+          path: coverage-reports
+
+      - name: Check coverage thresholds
+        shell: bash
+        run: |
+          MIN_COVERAGE=70  # goffi maintains 89.1%, threshold set lower for safety
+          FAILED=0
+
+          echo "Checking coverage thresholds (minimum: ${MIN_COVERAGE}%)..."
+          echo "Note: ARM64 platforms are cross-compile verified, coverage informational only"
+          echo ""
+
+          for report in coverage-reports/coverage-*/coverage.txt; do
+            if [ ! -f "$report" ]; then
+              continue
+            fi
+
+            # Extract job label (e.g. "ubuntu-latest-cgo0") and OS from path
+            label=$(echo "$report" | sed -E 's/.*coverage-([^/]+).*/\1/')
+            os=$(echo "$label" | sed -E 's/-cgo[01]$//')
+
+            # Calculate coverage percentage
+            total_line=$(go tool cover -func "$report" | grep total)
+            cov=$(echo "$total_line" | awk '{print $3}' | sed 's/%//')
+
+            # ARM64 (macos-latest) is cross-compile verified, not production
+            # Only enforce coverage on production AMD64 platforms
+            if [[ "$os" == "macos-latest" ]]; then
+              echo "📊 $label (ARM64) coverage: ${cov}% (informational, cross-compile verified)"
+              continue
+            fi
+
+            echo "📊 $label coverage: ${cov}%"
+
+            # Check threshold (use awk for float comparison)
+            if awk -v cov="$cov" -v min="$MIN_COVERAGE" 'BEGIN {exit !(cov < min)}'; then
+              echo "::error::Coverage for $label (${cov}%) is below ${MIN_COVERAGE}%"
+              FAILED=1
+            fi
+          done
+
+          echo ""
+          if [ $FAILED -eq 1 ]; then
+            echo "❌ Coverage check FAILED"
+            exit 1
+          fi
+
+          echo "✅ All coverage thresholds met"
+          echo "🎯 Production platforms (AMD64): 85%+ coverage"
+
+  # ELF linking contract: default dynamic FFI vs -tags goffi_static
+  # (gogpu#474 / goffi#74). Runs on Linux so file(1)/readelf are available.
+  elf-linking:
+    name: ELF Linking (linux/${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    needs: [lint, formatting]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      CGO_ENABLED: "0"
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build probe binaries
+        run: |
+          mkdir -p /tmp/goffi-elf
+          cat > /tmp/goffi-elf/main.go <<'EOF'
+          package main
+
+          import (
+          	"fmt"
+
+          	"github.com/go-webgpu/goffi/ffi"
+          )
+
+          func main() {
+          	_, err := ffi.LoadLibrary("libc.so.6")
+          	fmt.Println(err)
+          }
+          EOF
+          # Strip leading indentation from the heredoc body for valid Go.
+          sed -i 's/^          //' /tmp/goffi-elf/main.go
+          cd /tmp/goffi-elf
+          go mod init goffielfprobe
+          go mod edit -replace=github.com/go-webgpu/goffi="${{ github.workspace }}"
+          go get github.com/go-webgpu/goffi@v0.0.0
+          GOARCH=${{ matrix.arch }} go build -o default .
+          GOARCH=${{ matrix.arch }} go build -tags goffi_static -o static .
+
+      - name: Assert dynamic vs static ELF
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq binutils
+          "${{ github.workspace }}/scripts/check-elf-linking.sh" --dynamic /tmp/goffi-elf/default
+          "${{ github.workspace }}/scripts/check-elf-linking.sh" --static /tmp/goffi-elf/static
+
+      - name: Static-profile unit tests
+        if: matrix.arch == 'amd64'
+        run: go test -tags goffi_static ./ffi -count=1 -run 'StaticBuild'
+
+  # The Go-version statement standard: go.mod's `go` line is the source of truth
+  # and the README carries exactly one `**Requirements:** Go <V> or newer` line,
+  # with no other Go-version claim and no static Go-version badge. Fails closed.
+  readme-parity:
+    name: Requirements parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-go-version-statement
+
+  # Final status - All checks passed
+  ci-success:
+    name: CI Success
+    # android-cross is deliberately absent: Android is a preview platform
+    # (see the note above the android-cross job).
+    needs: [lint, lint-targets, formatting, platform-matrix, purego-coexistence, test, test-go-stable, readme-parity, test-cgo-dl, test-older-glibc, link-compat, tag-conflict, test-freebsd, test-netbsd, musl-alpine, benchmarks, quality-gate, elf-linking]
+    runs-on: ubuntu-latest
+    if: success()
+    steps:
+      - name: Success
+        run: |
+          echo "✅ All CI checks passed!"
+          echo "✅ Lint: PASSED (linux/amd64 + every other target via lint-targets)"
+          echo "✅ Formatting: PASSED"
+          echo "✅ Requirements parity: PASSED (go.mod go line == README Requirements line)"
+          echo "✅ Platform Matrix: PASSED (build, link and trampoline symbol per target)"
+          echo "   - full FFI: linux, darwin, windows, freebsd, netbsd (amd64 + arm64);"
+          echo "               runtime evidence per target: docs/PLATFORMS.md"
+          echo "   - reduced:  android/arm64 (no callbacks), windows/386 (loader only)"
+          echo "   - pending:  linux 386/arm/loong64/ppc64le/riscv64/s390x"
+          echo "✅ purego coexistence: PASSED (-tags nofakecgo)"
+          echo "✅ Tests: PASSED (CGO_ENABLED=0 and CGO_ENABLED=1)"
+          echo "   - Linux AMD64 + ARM64, Windows AMD64 + ARM64, macOS ARM64 + AMD64"
+          echo "   - Go: the go.mod minimum (go-version-file), GOTOOLCHAIN=local"
+          echo "✅ goffi_cgo_dl: PASSED (cgo dl bridge on Linux AMD64 + ARM64, go.mod minimum, -race, external and internal linking)"
+          echo "   - against glibc 2.35 (ubuntu:22.04) and 2.28 (almalinux:8) with gcc"
+          echo "✅ Link compat: PASSED (goffi + cgo package + purego in every link mode; Linux under -tags goffi_cgo_dl)"
+          echo "✅ Tag conflict: PASSED (goffi_static + goffi_cgo_dl fails to build)"
+          echo "✅ FreeBSD: PASSED (tests in FreeBSD 14 and 15 VMs, amd64)"
+          echo "✅ NetBSD: PASSED (tests in a NetBSD 10.2 VM, amd64)"
+          echo "✅ Musl/Alpine: PASSED (interpreter + SONAMEs pinned; probe ran in Alpine on amd64 and arm64)"
+          echo "✅ ELF Linking: PASSED (default dynamic + goffi_static)"
+          echo "✅ Benchmarks: PASSED"
+          echo "✅ Quality Gate: PASSED"
+          echo ""
+          echo "Note: Go tip runs as an informational job and does not gate this result"
+          echo "Note: Android arm64 (preview) is checked by its own jobs and does not gate this result"
+          echo "Note: NetBSD arm64 and FreeBSD arm64 are cross-compile verified; runtime evidence per docs/PLATFORMS.md"
+          echo "🚀 Ready for merge!"

@@ -10,13 +10,16 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/Leoj030/go-luau/luau"
 	"github.com/Leoj030/go-luau/vm"
 )
 
 var (
-	anyType   = reflect.TypeOf((*any)(nil)).Elem()
-	errorType = reflect.TypeOf((*error)(nil)).Elem()
-	valueType = reflect.TypeOf((*vm.Value)(nil))
+	anyType          = reflect.TypeOf((*any)(nil)).Elem()
+	errorType        = reflect.TypeOf((*error)(nil)).Elem()
+	valueType        = reflect.TypeOf((*vm.Value)(nil))
+	luauFuncType     = reflect.TypeOf(luau.Func(nil))
+	luauCClosureType = reflect.TypeOf(luau.CClosure{})
 )
 
 const maxConversionDepth = 64
@@ -339,7 +342,7 @@ func (r *Registry) convertValue(value reflect.Value, visiting map[objectVisit]bo
 	if value.Kind() == reflect.Pointer && value.IsNil() {
 		return nil, nil
 	}
-	if value.Type() == valueType {
+	if value.Type() == valueType || value.Type() == luauFuncType || value.Type() == luauCClosureType {
 		return value.Interface(), nil
 	}
 	if value.CanInterface() && r.isUserdataType(value.Type()) {

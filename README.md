@@ -12,7 +12,7 @@ Infrared is a runtime for standalone Luau applications. It gives Luau scripts ac
 
 ## Install
 
-Prebuilt releases are available for Windows, Linux, macOS, and Android through Termux. You do not need Go to install a release.
+Prebuilt command-line releases are available for Windows, Linux, and macOS. Android has an ARM64 Termux runtime and a debug-signed APK preview. You do not need Go to install a release.
 
 **Windows PowerShell**
 
@@ -80,7 +80,7 @@ Load libraries through Luau's `require()` function.
 | `@infrared/skia` | Draw shapes, paths, images, gradients, and text. | [Skia](docs/content/docs/skia.mdx) |
 | `@infrared/vulkan` | Discover GPUs, manage buffers, and submit Vulkan commands. | [Vulkan](docs/content/docs/vulkan.mdx) |
 
-Platform requirements and API limitations are documented on each library page. For example, the current SDL3 and audio backends are not available on Android, and the Vulkan module is a low-level subset rather than a complete renderer.
+Platform requirements and API limitations are documented on each library page. The current SDL3, audio, and Skia backends are unavailable on Android; Vulkan is a low-level subset rather than a complete renderer. The Android APK is an ARM64/API 29+ Luau runner preview. iOS is not currently supported by the vendored FFI backend.
 
 ## Native C and C++ libraries
 
@@ -130,9 +130,15 @@ infrared src/main.luau
 infrared --compile src/main.luau build/main.luauc
 infrared --run-bytecode build/main.luauc
 infrared --bundle src/main.luau dist/MyApp assets
+infrared build --target windows/amd64
+infrared build --target linux/arm64
 ~~~
 
+`infrared build --target <os>/<arch>` cross-compiles a project for Linux, Windows, macOS, or Android on the current host. Cross-target runtime builds require a matching CGO C/C++ toolchain; set `CC` and `CXX`, and provide `INFRARED_CMAKE_TOOLCHAIN_FILE` for native CMake dependencies when needed. You can pass `--runtime` to use an already-built target runtime.
+
 The CLI can run scripts, compile Luau bytecode, create standalone executables, embed assets, and package precompiled native object files. It also forwards package commands to Ember.
+
+The Android app preview lives in `android/`. It embeds the Go runtime as an ARM64 JNI shared library and runs Luau source inside the app process. The APK is built by `.github/workflows/android-apk.yml` and published as a debug-signed preview asset on version releases.
 
 See the [command line guide](docs/content/docs/cli.mdx) for all modes and arguments.
 
@@ -140,7 +146,7 @@ See the [command line guide](docs/content/docs/cli.mdx) for all modes and argume
 
 Entry scripts and source modules use Luau optimization level 2 by default and execute in a sandboxed Luau environment. Infrared also includes a cooperative task scheduler. Tasks run sequentially on the VM thread and yield with `task.wait()`; they are not parallel native threads.
 
-Infrared does not currently enable Luau native code generation. The [performance guide](docs/content/docs/performance.mdx) explains the compiler settings, sandbox behavior, scheduler model, and native-code-generation status.
+Infrared enables Luau native code generation on supported CPUs. Luau functions selected by the native compiler are emitted as machine code when their chunks load; functions that are not compiled continue to run as bytecode. The [performance guide](docs/content/docs/performance.mdx) explains the compiler settings, sandbox behavior, scheduler model, and native-code-generation policy.
 
 The runtime provides read-only `_RUNTIME` and `_LUAU` globals for runtime and embedded Luau version metadata.
 

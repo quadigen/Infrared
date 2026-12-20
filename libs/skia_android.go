@@ -30,6 +30,10 @@ type SkiaCanvas struct{}
 type SkiaImage struct{}
 type SkiaPath struct{}
 
+func (*SkiaCanvas) Snapshot() (*SkiaImage, error) {
+	return nil, errSkiaUnavailable
+}
+
 func (*SkiaCanvas) pixelsForSDL() (int, int, []byte, error) {
 	return 0, 0, nil, errSkiaUnavailable
 }

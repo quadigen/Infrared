@@ -136,7 +136,11 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install Android NDK
-        run: sdkmanager "ndk;27.2.12479018"
+        run: sdkmanager "ndk;29.0.14206865"
+
+      - name: Validate vendored Android FFI ABI
+        working-directory: third_party/goffi
+        run: scripts/check-android-arm64.sh
 
       - name: Build and package Android runtime
         env:
@@ -145,10 +149,10 @@ jobs:
           CGO_ENABLED: "1"
         run: |
           set -euo pipefail
-          ndk="$ANDROID_HOME/ndk/27.2.12479018"
+          ndk="$ANDROID_HOME/ndk/29.0.14206865"
           toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
-          export ANDROID_NDK_CC="$toolchain/aarch64-linux-android24-clang"
+          export ANDROID_NDK_CC="$toolchain/aarch64-linux-android29-clang"
           cc_wrapper="$RUNNER_TEMP/android-arm64-cc"
           cat > "$cc_wrapper" <<'EOF'
           #!/usr/bin/env bash
@@ -163,7 +167,7 @@ jobs:
           EOF
           chmod +x "$cc_wrapper"
           export CC="$cc_wrapper"
-          export CXX="$toolchain/aarch64-linux-android24-clang++"
+          export CXX="$toolchain/aarch64-linux-android29-clang++"
 
           mkdir -p dist
           go build -trimpath -o dist/infrared .
@@ -177,11 +181,90 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  android-apk:
+    name: Build Android ARM64 APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Validate vendored Android FFI ABI
+        working-directory: third_party/goffi
+        run: scripts/check-android-arm64.sh
+
+      - name: Build the Go JNI library
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export ANDROID_NDK_CC="$toolchain/aarch64-linux-android29-clang"
+          cc_wrapper="$RUNNER_TEMP/android-arm64-cc"
+          cat > "$cc_wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          args=()
+          for arg in "$@"; do
+            if [ "$arg" != "-mfpu=vfp" ]; then
+              args+=("$arg")
+            fi
+          done
+          exec "$ANDROID_NDK_CC" "${args[@]}"
+          EOF
+          chmod +x "$cc_wrapper"
+          export CC="$cc_wrapper"
+          export CXX="$toolchain/aarch64-linux-android29-clang++"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          go build -buildmode=c-shared -trimpath \
+            -o android/app/src/main/jniLibs/arm64-v8a/libinfrared.so .
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Assemble APK
+        run: gradle -p android --no-daemon :app:assembleDebug
+
+      - name: Stage APK for release
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk infrared-android-arm64.apk
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-android-arm64-apk
+          path: infrared-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: Publish GitHub release
     needs:
       - desktop
       - android
+      - android-apk
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -194,7 +277,7 @@ jobs:
 
       - name: Generate SHA-256 checksums
         working-directory: release-assets
-        run: sha256sum infrared-*.tar.gz > SHA256SUMS
+        run: sha256sum infrared-*.tar.gz infrared-*.apk > SHA256SUMS
 
       - name: Create or update release
         env:

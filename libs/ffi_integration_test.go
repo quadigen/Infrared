@@ -173,6 +173,35 @@ local sum = native.add_points(
 )
 assert(sum.x == 10 and math.abs(sum.y - 4.0) < 0.0001)
 
+-- Packed structs snapshot their values once and can be reused safely.
+local packedSource = {x = 12, y = 3.75}
+local packedPoint = native.packStruct("Point", packedSource)
+packedSource.x = 99
+local packedOther = native.packStruct("Point", {x = 1, y = 0.25})
+local packedSum = native.add_points(packedPoint, packedOther)
+assert(packedSum.x == 13 and math.abs(packedSum.y - 4.0) < 0.0001)
+
+-- Packed handles belong to the library that created them.
+local otherLibrary = ffi.loadLib(%q, {
+    headers = {"fixture.h"},
+    includeDirs = {%q},
+})
+local otherPacked = otherLibrary.packStruct("Point", {x = 100, y = 100})
+local crossLibraryOK = pcall(function()
+    native.add_points(packedPoint, otherPacked)
+end)
+assert(not crossLibraryOK)
+assert(otherLibrary.releaseStruct(otherPacked))
+otherLibrary.close()
+
+assert(native.releaseStruct(packedPoint))
+assert(not native.releaseStruct(packedPoint))
+assert(native.releaseStruct(packedOther))
+
+-- Reused FFI scratch must zero omitted struct fields between calls.
+local partial = native.add_points({x = 5}, {x = 1, y = 1})
+assert(partial.x == 6 and partial.y == 1)
+
 local tagged = native.echo_tagged({
     point = {x = 8, y = 9.5},
     name = "test point",
@@ -208,8 +237,14 @@ assert(native.add128(
     "1"
 ) == "170141183460469231731687303715884105727")
 
+local closedScalar = native.echo_enum
 native.close()
-`, libraryPath, dir)
+local afterCloseOK, afterCloseError = pcall(function()
+    closedScalar(1)
+end)
+assert(not afterCloseOK, "native call unexpectedly succeeded after close")
+assert(string.find(tostring(afterCloseError), "closed"), tostring(afterCloseError))
+`, libraryPath, dir, libraryPath, dir)
 
 	if err := v.Do(script); err != nil {
 		t.Fatalf("execute FFI integration script: %v (runtime=%s/%s)", err, runtime.GOOS, runtime.GOARCH)

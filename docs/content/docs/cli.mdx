@@ -89,6 +89,30 @@ infrared --bundle src/main.luau dist/MyApp assets --native build/native.irn
 
 The bundled native image can be accessed through `ffi.loadLinked()`. See the [FFI guide](/docs/ffi) for linked symbol declarations.
 
+## Build for another platform
+
+Use `infrared build` to compile a project for a different operating system or architecture without changing the host machine:
+
+~~~sh
+infrared build --target windows/amd64
+infrared build --target linux/arm64 src/main.luau
+infrared build --target macos/arm64 --output dist/MyApp
+~~~
+
+Supported targets are `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`, `macos/amd64`, `macos/arm64`, and `android/arm64`. A host build keeps the usual `dist/` output path. Cross-target builds go into a target-specific directory such as `dist/windows-amd64/`, preventing builds for different platforms from overwriting one another; Windows executables use the `.exe` suffix.
+
+When a target differs from the current host, Infrared builds its own runtime from the local Infrared source checkout. Go cross-compilation with CGO requires a matching target C/C++ toolchain. Set `CC` and `CXX` to that toolchain before invoking the command. Set `INFRARED_SOURCE_DIR` if the Infrared source checkout is not discoverable from the command's working directory. Native CMake imports also accept `INFRARED_CMAKE_TOOLCHAIN_FILE` for a CMake toolchain file. For example, a Linux ARM64 cross build typically uses `aarch64-linux-gnu-gcc` and `aarch64-linux-gnu-g++`. Android builds can locate the NDK through `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT`.
+
+You can use a prebuilt runtime instead of building it from source:
+
+~~~sh
+infrared build --target windows/amd64 --runtime path/to/infrared.exe
+~~~
+
+`--runtime` must point to an Infrared runtime that already matches the requested target. If SkiaSharp is not available in the local Go module cache, set `INFRARED_SKIASHARP_LIB` to the matching target library. Infrared stages that library beside the output executable (Android uses its platform stub implementation and does not bundle SkiaSharp).
+
+The `--assets` option embeds an asset directory, and `--native` accepts an existing native-object archive. The in-process linked native-object archive is currently restricted to Linux x86-64; imported CMake libraries are built separately for the selected target.
+
 ## Run an existing bundle
 
 ~~~sh
@@ -119,6 +143,7 @@ The `list` command is an alias for `tree`. The `update` command refreshes instal
 | Command | Purpose |
 | --- | --- |
 | `infrared <script.luau>` | Build and launch an executable for a script. |
+| `infrared build --target <os>/<arch> [script]` | Build a standalone executable for another platform. |
 | `infrared init [directory] [name]` | Create a project. |
 | `infrared --compile <script> [output.luauc]` | Compile bytecode. |
 | `infrared --run-bytecode <file.luauc>` | Run bytecode in its project. |

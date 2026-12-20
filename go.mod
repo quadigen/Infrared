@@ -1,6 +1,6 @@
 module infrared
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Leoj030/go-luau v0.1.0-dev.12
@@ -18,3 +18,7 @@ require (
 	github.com/Zyko0/purego-gen v0.0.2 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 )
+
+replace github.com/go-webgpu/goffi => ./third_party/goffi
+
+replace github.com/Leoj030/go-luau => ./third_party/go-luau

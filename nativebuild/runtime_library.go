@@ -5,15 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
 // stageRuntimeLibraryFiles copies runtime loader names (such as an ELF SONAME)
 // beside the staged library. This matters when another imported shared library
 // was linked against the SONAME rather than the linker's unversioned filename.
-func stageRuntimeLibraryFiles(sourcePath, outputDir, stagedPath string) ([]string, error) {
-	if runtime.GOOS != "linux" {
+func stageRuntimeLibraryFiles(targetOS, sourcePath, outputDir, stagedPath string) ([]string, error) {
+	if targetOS != "linux" {
 		return nil, nil
 	}
 

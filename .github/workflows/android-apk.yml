@@ -1,0 +1,112 @@
+name: Build Infrared Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "*.go"
+      - "libs/**"
+      - "nativebuild/**"
+      - "processor/**"
+      - "project/**"
+      - "scheduler/**"
+      - "runtimeinfo/**"
+      - "third_party/**"
+      - "android/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/android-apk.yml"
+  pull_request:
+    paths:
+      - "*.go"
+      - "libs/**"
+      - "nativebuild/**"
+      - "processor/**"
+      - "project/**"
+      - "scheduler/**"
+      - "runtimeinfo/**"
+      - "third_party/**"
+      - "android/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Android ARM64 APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Validate vendored Android FFI ABI
+        working-directory: third_party/goffi
+        run: scripts/check-android-arm64.sh
+
+      - name: Build the Go JNI library
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export ANDROID_NDK_CC="$toolchain/aarch64-linux-android29-clang"
+          cc_wrapper="$RUNNER_TEMP/android-arm64-cc"
+          cat > "$cc_wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          args=()
+          for arg in "$@"; do
+            if [ "$arg" != "-mfpu=vfp" ]; then
+              args+=("$arg")
+            fi
+          done
+          exec "$ANDROID_NDK_CC" "${args[@]}"
+          EOF
+          chmod +x "$cc_wrapper"
+          export CC="$cc_wrapper"
+          export CXX="$toolchain/aarch64-linux-android29-clang++"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          go build -buildmode=c-shared -trimpath \
+            -o android/app/src/main/jniLibs/arm64-v8a/libinfrared.so .
+
+      - name: Build debug APK
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Assemble APK
+        run: gradle -p android --no-daemon :app:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: infrared-android-arm64-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

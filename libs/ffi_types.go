@@ -235,11 +235,18 @@ func isStructPointee(name string, aliases map[string]string, structs map[string]
 	return structs != nil && structs["struct "+name] != nil
 }
 
+type cStructField struct {
+	name   string
+	offset uintptr
+	typ    cType
+}
+
 func resolveStructCType(original string, record *clangStruct, aliases map[string]string, structs map[string]*clangStruct) (cType, error) {
 	if record.Size == 0 || record.Alignment == 0 {
 		return cType{}, fmt.Errorf("Clang did not provide size/alignment for struct %s", record.Name)
 	}
 	members := make([]*types.TypeDescriptor, len(record.Fields))
+	fields := make([]cStructField, len(record.Fields))
 	var offset, maximumAlignment uintptr = 0, 1
 	for i, field := range record.Fields {
 		if field.BitField {
@@ -250,6 +257,7 @@ func resolveStructCType(original string, record *clangStruct, aliases map[string
 			return cType{}, fmt.Errorf("struct %s field %s: %w", record.Name, field.Name, err)
 		}
 		members[i] = fieldType.descriptor
+		fields[i] = cStructField{name: field.Name, offset: field.Offset, typ: fieldType}
 		alignment := cTypeAlignment(fieldType)
 		if alignment > maximumAlignment {
 			maximumAlignment = alignment
@@ -264,7 +272,11 @@ func resolveStructCType(original string, record *clangStruct, aliases map[string
 		return cType{}, fmt.Errorf("struct %s layout does not match natural C layout (size=%d align=%d)", record.Name, record.Size, record.Alignment)
 	}
 	descriptor := &types.TypeDescriptor{Kind: types.StructType, Size: record.Size, Alignment: record.Alignment, Members: members}
-	return cType{name: original, descriptor: descriptor, kind: cStruct, record: record}, nil
+	vmType, vmStructOK := buildVMLuauStructType(record, aliases, structs)
+	return cType{
+		name: original, descriptor: descriptor, kind: cStruct, record: record, fields: fields,
+		vmType: vmType, vmStructOK: vmStructOK,
+	}, nil
 }
 
 func cTypeSize(valueType cType) uintptr {

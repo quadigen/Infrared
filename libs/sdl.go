@@ -1,7 +1,11 @@
 package libs
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -362,6 +366,33 @@ func (w *SDLWindow) GetSize() (int32, int32, error) {
 
 func (w *SDLWindow) SetTitle(title string) error {
 	return w.withWindow(func(window *sdl.Window) error { return window.SetTitle(title) })
+}
+
+func (w *SDLWindow) SetIconPNG(data []byte) error {
+	if len(data) == 0 {
+		return fmt.Errorf("window icon PNG is empty")
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("decode window icon PNG: %w", err)
+	}
+	bounds := decoded.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width <= 0 || height <= 0 {
+		return fmt.Errorf("window icon PNG has invalid dimensions %dx%d", width, height)
+	}
+	rgba := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(rgba, rgba.Bounds(), decoded, bounds.Min, draw.Src)
+	return w.withWindow(func(window *sdl.Window) error {
+		surface, err := sdl.CreateSurfaceFrom(width, height, sdl.PIXELFORMAT_RGBA32, rgba.Pix, rgba.Stride)
+		if err != nil {
+			return fmt.Errorf("create SDL window icon surface: %w", err)
+		}
+		defer surface.Destroy()
+		err = window.SetIcon(surface)
+		runtime.KeepAlive(rgba)
+		return err
+	})
 }
 
 func (w *SDLWindow) SetSize(width, height int32) error {
