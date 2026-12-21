@@ -42,6 +42,7 @@ jobs:
             export CGO_ENABLED=1
             export CC=clang
             export CXX=clang++
+            export CMAKE_GENERATOR=Ninja
             go version
             go mod download
             go test ./...

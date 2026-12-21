@@ -290,6 +290,7 @@ jobs:
             export CGO_ENABLED=1
             export CC=clang
             export CXX=clang++
+            export CMAKE_GENERATOR=Ninja
             go mod download
             go build -trimpath -o infrared .
             tar -czf infrared-freebsd-${{ matrix.goarch }}.tar.gz infrared
