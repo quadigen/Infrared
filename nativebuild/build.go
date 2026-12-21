@@ -42,6 +42,14 @@ type Builder struct {
 	TargetArch string
 }
 
+func cmakeBuildArgs(buildDir, buildType string) []string {
+	parallelism := runtime.NumCPU()
+	if parallelism < 1 {
+		parallelism = 1
+	}
+	return []string{"--build", buildDir, "--config", buildType, "--parallel", fmt.Sprintf("%d", parallelism)}
+}
+
 func NewBuilder(root string, config *project.Config) *Builder {
 	return NewBuilderForTarget(root, config, runtime.GOOS, runtime.GOARCH)
 }
@@ -246,7 +254,7 @@ func (builder *Builder) build(alias, source string, dependency project.NativeDep
 		return Artifact{}, fmt.Errorf("CMake configure failed: %w", err)
 	}
 
-	buildArgs := []string{"--build", buildDir, "--config", buildType, "--parallel"}
+	buildArgs := cmakeBuildArgs(buildDir, buildType)
 	target := dependency.BuildTarget
 	if target != "" {
 		buildArgs = append(buildArgs, "--target", target)

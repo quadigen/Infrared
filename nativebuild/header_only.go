@@ -214,7 +214,7 @@ func (builder *Builder) buildHeaderOnly(
 	if err := builder.runCommand(builder.Root, cmake, configureArgs...); err != nil {
 		return Artifact{}, fmt.Errorf("header-only CMake configure failed: %w", err)
 	}
-	if err := builder.runCommand(builder.Root, cmake, "--build", buildDir, "--config", buildType, "--parallel"); err != nil {
+	if err := builder.runCommand(builder.Root, cmake, cmakeBuildArgs(buildDir, buildType)...); err != nil {
 		return Artifact{}, fmt.Errorf("header-only implementation build failed: %w", err)
 	}
 
