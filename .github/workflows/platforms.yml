@@ -44,9 +44,9 @@ jobs:
             export CXX=clang++
             go version
             go mod download
-            go test ./...
+            go test -tags goffi_cgo_dl ./...
             mkdir -p dist
-            go build -trimpath -o dist/infrared .
+            go build -tags goffi_cgo_dl -trimpath -o dist/infrared .
             tar -czf infrared-freebsd-${{ matrix.goarch }}.tar.gz -C dist infrared
 
       - name: Upload FreeBSD runtime

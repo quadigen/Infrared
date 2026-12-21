@@ -1,4 +1,4 @@
-//go:build freebsd && !goffi_static
+//go:build freebsd && !goffi_static && !(cgo && goffi_cgo_dl)
 
 // FreeBSD-specific constants for dynamic library loading.
 //
@@ -10,9 +10,9 @@
 
 package dl
 
-// Link to libc.so.7 functions using cgo_import_dynamic.
-// This works under both CGO_ENABLED=0 (where fakecgo provides the cgo runtime)
-// and CGO_ENABLED=1 (where the standard runtime/cgo is linked, see cgo.go).
+// The default loader links to libc.so.7 using cgo_import_dynamic. For
+// external-link builds with CGO_ENABLED=1, dl_freebsd_cgo.go supplies the
+// cgo bridge selected by -tags goffi_cgo_dl instead.
 //
 // On FreeBSD, dlopen/dlsym/dlclose are part of libc directly
 // (unlike Linux where they're in a separate libdl.so.2).

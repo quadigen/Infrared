@@ -73,7 +73,7 @@ CGO_ENABLED=1 go build ./...
 CGO_ENABLED=0 go build -gcflags=github.com/go-webgpu/goffi/internal/fakecgo=-std ./...
 ```
 
-> **Known issue — Linux and FreeBSD, `CGO_ENABLED=1`:** by default, a binary that contains goffi **and other cgo code** (any package with `import "C"`, including purego), or that is linked with `-linkmode=external`, `-buildmode=c-shared` or `c-archive`, fails to link with `unhandled relocation … (SDYNIMPORT …)` ([#72](https://github.com/go-webgpu/goffi/issues/72)). On Linux, build with `-tags goffi_cgo_dl` (see [dl profiles](#dl-profiles-linux)). macOS and Windows are not affected. Workarounds for FreeBSD are listed under [Known Limitations](#known-limitations).
+> **Known issue — Linux and FreeBSD, `CGO_ENABLED=1`:** by default, a binary that contains goffi **and other cgo code** (any package with `import "C"`, including purego), or that is linked with `-linkmode=external`, `-buildmode=c-shared` or `c-archive`, fails to link with `unhandled relocation … (SDYNIMPORT …)` ([#72](https://github.com/go-webgpu/goffi/issues/72)). On Linux and FreeBSD, build with `-tags goffi_cgo_dl` (see [dl profiles](#dl-profiles-linux)). macOS and Windows are not affected.
 
 > **How?** goffi uses Go's `cgo_import_dynamic` for dynamic library loading. Under `CGO_ENABLED=0` the cgo runtime is supplied by `internal/fakecgo`; under `CGO_ENABLED=1` the standard `runtime/cgo` is linked in. Both modes share the same FFI fast path and ABIs.
 
@@ -84,12 +84,12 @@ How goffi reaches `dlopen`, `dlsym` and the errno accessor is chosen by build ta
 | Profile | How | Reaches `dlopen` through | Link mode | Use when |
 |---------|-----|--------------------------|-----------|----------|
 | **Default** (pure-Go dl) | no tag | `cgo_import_dynamic` stubs, no C | internal only: `CGO_ENABLED=0`, or `CGO_ENABLED=1` with goffi the only cgo code | almost always; `CGO_ENABLED=0` is the recommended deployment |
-| **cgo dl bridge** | `CGO_ENABLED=1 go build -tags goffi_cgo_dl` | ordinary cgo calls (`internal/dl/dl_linux_cgo.go`) | any; external by default, even for a goffi-only binary | goffi next to another cgo package or purego with `CGO_ENABLED=1`, `-linkmode=external`, `-buildmode=c-shared` or `c-archive` ([#72](https://github.com/go-webgpu/goffi/issues/72)) |
+| **cgo dl bridge** | `CGO_ENABLED=1 go build -tags goffi_cgo_dl` | ordinary cgo calls (`dl_linux_cgo.go` on Linux, `dl_freebsd_cgo.go` on FreeBSD) | any; external by default, even for a goffi-only binary | goffi next to another cgo package or purego with `CGO_ENABLED=1`, `-linkmode=external`, `-buildmode=c-shared` or `c-archive` ([#72](https://github.com/go-webgpu/goffi/issues/72)) |
 | **Static no-FFI** | `CGO_ENABLED=0 go build -tags goffi_static` | nothing: `LoadLibrary` returns `ErrStaticBuild` | fully static | `FROM scratch`, air-gapped CLI (see [Linking modes](#linking-modes-linux)) |
 
 What `goffi_cgo_dl` changes for deployment: goffi becomes a cgo package, so the build needs a C toolchain for the target (a cross build needs a cross C toolchain), and the binary is linked by it, dynamically against the C library it was built with (glibc or musl). Before glibc 2.34, `dlopen` lives in `libdl.so.2`, which the bridge links with `-ldl`; static and musl builds need the toolchain and link flags set up for them, as any cgo program does.
 
-- The tag applies to Linux on amd64 and arm64 with `CGO_ENABLED=1`. Without cgo, and on every other system, it changes nothing: Android cgo builds always use the bridge, macOS and Windows are not affected by #72, and FreeBSD has no bridge (see [Known Limitations](#known-limitations)).
+- The tag applies to Linux and FreeBSD on amd64 and arm64 with `CGO_ENABLED=1`. Without cgo, it changes nothing. Android cgo builds always use the bridge; macOS and Windows are not affected by #72.
 - `goffi_static` and `goffi_cgo_dl` cannot be combined: a build with both fails to compile, naming the conflict.
 - The bridge is a stopgap. A future Go release (1.28) lets the external linker resolve direct references to dynamic symbols on ELF targets ([golang/go#81450](https://github.com/golang/go/issues/81450): CL 839325 for Linux, CL 863573 for FreeBSD, NetBSD and DragonFly). Once `go.mod` requires that release, the default profile will be checked on Linux and FreeBSD in every link mode, and the bridge removed if that shows it is no longer needed.
 
@@ -426,10 +426,9 @@ if err != nil {
 
 ## Known Limitations
 
-**Linux and FreeBSD: `CGO_ENABLED=1` together with other cgo code does not link by default** ([#72](https://github.com/go-webgpu/goffi/issues/72), fix discussed in [#104](https://github.com/go-webgpu/goffi/issues/104))
+**Linux and FreeBSD: `CGO_ENABLED=1` together with other cgo code needs the cgo loader profile** ([#72](https://github.com/go-webgpu/goffi/issues/72), fix discussed in [#104](https://github.com/go-webgpu/goffi/issues/104))
 - Affects binaries that also contain another `import "C"` package (purego, database drivers, …) or are linked with `-linkmode=external`, `-buildmode=c-shared` or `c-archive`. goffi alone with `CGO_ENABLED=1` links (internal linker). macOS and Windows are not affected.
-- Linux: build with `-tags goffi_cgo_dl`, which links in every mode (see [dl profiles](#dl-profiles-linux)).
-- FreeBSD, goffi + a plain cgo package: add `-ldflags=-linkmode=internal`. This does not help with purego, c-shared or c-archive.
+- Linux and FreeBSD: build with `-tags goffi_cgo_dl`, which routes `dlopen`, `dlsym`, and errno lookup through cgo and works with external linking, c-shared and c-archive builds.
 - FreeBSD, goffi + purego: build with `CGO_ENABLED=0 -tags nofakecgo` (see the purego entry below).
 
 **Linux: default builds are dynamically linked** ([#74](https://github.com/go-webgpu/goffi/issues/74))
@@ -454,7 +453,7 @@ if err != nil {
   CGO_ENABLED=0 go build -tags nofakecgo ./...
   # FreeBSD: also -gcflags=github.com/ebitengine/purego/internal/fakecgo=-std
   ```
-- **Workaround B (macOS, and Linux with `-tags goffi_cgo_dl`):** Build with `CGO_ENABLED=1`. In cgo mode the real `runtime/cgo` supplies the symbols and both libraries' `fakecgo` packages are gated out by `//go:build !cgo`. On Linux without the tag, and on FreeBSD, this fails to link ([#72](https://github.com/go-webgpu/goffi/issues/72), see above).
+- **Workaround B (macOS, Linux with `-tags goffi_cgo_dl`, and FreeBSD with `-tags goffi_cgo_dl`):** Build with `CGO_ENABLED=1`. In cgo mode the real `runtime/cgo` supplies the symbols and both libraries' `fakecgo` packages are gated out by `//go:build !cgo`. Linux and FreeBSD still need the bridge tag when another cgo package is in the binary ([#72](https://github.com/go-webgpu/goffi/issues/72), see above).
 - **Workaround C (Recommended for complete integration):** Use [pureffi](https://github.com/unxed/pureffi).
   `pureffi` is a 1:1, drop-in API-compatible wrapper over `goffi` that acts as a transparent replacement for `purego` via Go's `replace` directive. It completely eliminates the need for compilation tags, resolves the duplicate symbol conflict, and natively fixes Apple Silicon variadic ABI stack-packing.
 
