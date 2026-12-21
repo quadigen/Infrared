@@ -33,7 +33,7 @@ jobs:
           release: "15"
           run: |
             set -eu
-            pkg install -y ca_root_nss cmake ninja git vulkan-headers vulkan-loader
+            pkg install -y ca_root_nss cmake ninja git binutils vulkan-headers vulkan-loader
             export SSL_CERT_FILE=/usr/local/share/certs/ca-root-nss.crt
             fetch -o /tmp/go1.27.5.tar.gz https://go.dev/dl/go1.27.5.freebsd-${{ matrix.goarch }}.tar.gz
             tar -C /usr/local -xzf /tmp/go1.27.5.tar.gz
