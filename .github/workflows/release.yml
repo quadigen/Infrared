@@ -291,7 +291,9 @@ jobs:
             export CC=clang
             export CXX=clang++
             go mod download
-            go build -tags goffi_cgo_dl -trimpath -o infrared .
+            (cd third_party/goffi && go mod download && go test -tags goffi_cgo_dl ./...)
+            go test -tags goffi_cgo_dl ./...
+            go build -buildvcs=false -tags goffi_cgo_dl -trimpath -o infrared .
             tar -czf infrared-freebsd-${{ matrix.goarch }}.tar.gz infrared
 
       - name: Upload FreeBSD release archive
