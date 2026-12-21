@@ -43,11 +43,12 @@ func parseBuildTarget(value string) (buildTarget, error) {
 		"linux":   {"amd64": true, "arm64": true},
 		"windows": {"amd64": true, "arm64": true},
 		"darwin":  {"amd64": true, "arm64": true},
+		"freebsd": {"amd64": true, "arm64": true},
 		"android": {"arm64": true},
 	}
 	if architectures, ok := supported[target.OS]; !ok || !architectures[target.Arch] {
 		return buildTarget{}, fmt.Errorf(
-			"unsupported target %q; supported targets are linux/amd64, linux/arm64, windows/amd64, windows/arm64, darwin/amd64, darwin/arm64, and android/arm64",
+			"unsupported target %q; supported targets are linux/amd64, linux/arm64, windows/amd64, windows/arm64, darwin/amd64, darwin/arm64, freebsd/amd64, freebsd/arm64, and android/arm64",
 			value,
 		)
 	}

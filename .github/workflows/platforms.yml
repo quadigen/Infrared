@@ -1,0 +1,85 @@
+name: Build FreeBSD and iOS platforms
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freebsd:
+    name: FreeBSD ${{ matrix.platform }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: amd64
+            vm_arch: x86_64
+            goarch: amd64
+          - platform: arm64
+            vm_arch: aarch64
+            goarch: arm64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Test and build in FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          arch: ${{ matrix.vm_arch }}
+          release: "15"
+          run: |
+            set -eu
+            pkg install -y ca_root_nss cmake ninja git vulkan-headers vulkan-loader
+            export SSL_CERT_FILE=/usr/local/share/certs/ca-root-nss.crt
+            fetch -o /tmp/go1.27.5.tar.gz https://go.dev/dl/go1.27.5.freebsd-${{ matrix.goarch }}.tar.gz
+            tar -C /usr/local -xzf /tmp/go1.27.5.tar.gz
+            export PATH=/usr/local/go/bin:$PATH
+            export GOARCH=${{ matrix.goarch }}
+            export CGO_ENABLED=1
+            export CC=clang
+            export CXX=clang++
+            go version
+            go mod download
+            go test ./...
+            mkdir -p dist
+            go build -trimpath -o dist/infrared .
+            tar -czf infrared-freebsd-${{ matrix.goarch }}.tar.gz -C dist infrared
+
+      - name: Upload FreeBSD runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-freebsd-${{ matrix.goarch }}
+          path: infrared-freebsd-${{ matrix.goarch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: iOS ARM64 device build
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build iOS XCFramework and sample app
+        run: ./ios/build.sh
+
+      - name: Upload iOS XCFramework
+        uses: actions/upload-artifact@v7
+        with:
+          name: infrared-ios-arm64-xcframework
+          path: ios/Infrared/Frameworks/Infrared.xcframework
+          if-no-files-found: error
+          retention-days: 14

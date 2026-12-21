@@ -229,7 +229,7 @@ func setEnvironmentValue(environment []string, name, value string) []string {
 }
 
 func findTargetSkiaLibrary(sourceRoot, runtimePath string, target buildTarget) (string, error) {
-	if target.OS == "android" {
+	if target.OS == "android" || target.OS == "freebsd" {
 		return "", nil
 	}
 	if configured := strings.TrimSpace(os.Getenv("INFRARED_SKIASHARP_LIB")); configured != "" {
@@ -251,7 +251,6 @@ func findTargetSkiaLibrary(sourceRoot, runtimePath string, target buildTarget) (
 			return sibling, nil
 		}
 	}
-
 	goBinary, err := exec.LookPath("go")
 	if err != nil {
 		return "", fmt.Errorf("locate SkiaSharp for %s: install Go or set INFRARED_SKIASHARP_LIB", target)
@@ -313,7 +312,7 @@ func copyTargetRuntimeLibraries(outputPath, runtimePath, sourceRoot string, targ
 	if err != nil {
 		return false, err
 	}
-	if libraryPath == "" && target.OS != "android" {
+	if libraryPath == "" && target.OS != "android" && target.OS != "freebsd" {
 		return false, fmt.Errorf("the target SkiaSharp library was not found for %s", target)
 	}
 	outputDirectory := filepath.Dir(outputPath)
@@ -322,7 +321,7 @@ func copyTargetRuntimeLibraries(outputPath, runtimePath, sourceRoot string, targ
 		if err := copyFile(libraryPath, filepath.Join(outputDirectory, libraryName)); err != nil {
 			return false, fmt.Errorf("stage SkiaSharp for %s: %w", target, err)
 		}
-		if target.OS == "linux" {
+		if target.OS == "linux" || target.OS == "freebsd" {
 			sharedObject, err := elf.Open(libraryPath)
 			if err != nil {
 				return false, fmt.Errorf("inspect target SkiaSharp ELF: %w", err)
@@ -375,7 +374,7 @@ func copyFile(source, destination string) error {
 
 func validateTargetRuntime(runtimePath string, target buildTarget) error {
 	switch target.OS {
-	case "linux", "android":
+	case "linux", "android", "freebsd":
 		file, err := elf.Open(runtimePath)
 		if err != nil {
 			return fmt.Errorf("runtime %q is not a valid ELF executable for %s: %w", runtimePath, target, err)
@@ -438,7 +437,7 @@ func validateTargetRuntime(runtimePath string, target buildTarget) error {
 
 func buildCommand(args []string) error {
 	flags := flag.NewFlagSet("build", flag.ContinueOnError)
-	targetName := flags.String("target", "host", "Target platform: linux/amd64, linux/arm64, windows/amd64, windows/arm64, macos/amd64, macos/arm64, android/arm64")
+	targetName := flags.String("target", "host", "Target platform: linux/amd64, linux/arm64, windows/amd64, windows/arm64, macos/amd64, macos/arm64, freebsd/amd64, freebsd/arm64, android/arm64")
 	outputPath := flags.String("output", "", "Output executable path")
 	assetDirectory := flags.String("assets", "", "Directory of files to embed")
 	nativeArchivePath := flags.String("native", "", "Precompiled native object archive (Linux amd64 only)")

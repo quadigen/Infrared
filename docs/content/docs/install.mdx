@@ -1,6 +1,6 @@
 ---
 title: Install Infrared
-description: Install the prebuilt Luau runtime on Windows, Linux, macOS, or Android through Termux.
+description: Install Infrared on Windows, Linux, macOS, FreeBSD, and Android, or embed the iOS runtime in a Swift app.
 ---
 
 The Infrared installer downloads a release archive, checks its SHA-256 checksum, and installs the runtime for your user. You do not need Go to use a prebuilt release.
@@ -68,7 +68,23 @@ INFRARED_BIN_DIR="$HOME/.local/bin" \
 sh install.sh
 ~~~
 
-The installer supports Linux x64 and ARM64, plus macOS x64 and ARM64.
+The installer supports Linux x64 and ARM64, macOS x64 and ARM64, and FreeBSD amd64 and ARM64.
+
+## FreeBSD
+
+Run the shell installer on FreeBSD amd64 or ARM64:
+
+~~~sh
+curl -fsSL https://raw.githubusercontent.com/quadigen/Infrared/main/install.sh | sh
+~~~
+
+The installer verifies downloads with FreeBSD's built-in `sha256` command when `sha256sum` and `shasum` are unavailable. The FreeBSD runtime includes the Luau VM, FFI, and Vulkan bindings, but does not bundle SkiaSharp. SDL3 and audio support depend on the native libraries installed on the system.
+
+## iOS
+
+iOS is provided as an ARM64 static Go library in an XCFramework, with a small SwiftUI example app. It is not installed through the shell installer and the release does not contain a signed IPA. See [the iOS integration guide](https://github.com/quadigen/Infrared/tree/main/ios) to embed the XCFramework in an Xcode app and sign it with your own Apple Developer team.
+
+Luau JIT is disabled on iOS. Runtime FFI and linked native objects are disabled because the FFI header parser requires a Clang executable, which cannot be run as a child process in an iOS app. Native dependencies must be prepared before packaging and exposed through app-native Swift/Objective-C bindings. The SDL3 window, SDL3_mixer audio, SkiaSharp, and Vulkan backends are not included in this preview.
 
 ## Android with Termux
 

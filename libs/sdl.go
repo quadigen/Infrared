@@ -20,8 +20,8 @@ var (
 )
 
 func ensureSDLLibrary() error {
-	if runtime.GOOS == "android" {
-		return fmt.Errorf("SDL3 is not available in the current Android runtime build")
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		return fmt.Errorf("SDL3 is not available in the current %s runtime build", runtime.GOOS)
 	}
 	sdlLoadOnce.Do(func() {
 		sdlLoadErr = sdl.LoadLibrary(sdl.Path())
@@ -89,6 +89,9 @@ func (SDL) InitVideo() error {
 // PumpEvents updates SDL's internal event queue without consuming events.
 // PollEvent and PollEvents remain responsible for retrieving queued events.
 func (SDL) PumpEvents() error {
+	if runtime.GOOS == "ios" {
+		return fmt.Errorf("SDL3 is not available in the current iOS runtime build")
+	}
 	if runtime.GOOS == "android" || !sdlVideoInitialized.Load() {
 		return nil
 	}

@@ -224,6 +224,6 @@ sdl.quit()
 
 ## Platform support and thread rules
 
-The current SDL3 module is for desktop windowing. It is not available in the Android runtime build.
+The current SDL3 module is for desktop windowing. It is not available in the Android or iOS runtime previews. FreeBSD uses the system SDL3 shared library.
 
 Initialize SDL once before creating windows. Keep SDL, window, renderer, event, and graphics operations on the runtime's main thread. The task scheduler runs Luau callbacks cooperatively on that thread. It does not make SDL calls safe from native worker threads.

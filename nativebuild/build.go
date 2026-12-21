@@ -488,7 +488,7 @@ func (builder *Builder) targetCMakeArgs() []string {
 	}
 
 	systemNames := map[string]string{
-		"linux": "Linux", "windows": "Windows", "darwin": "Darwin", "android": "Android",
+		"linux": "Linux", "windows": "Windows", "darwin": "Darwin", "freebsd": "FreeBSD", "android": "Android",
 	}
 	systemName, ok := systemNames[builder.TargetOS]
 	if !ok {

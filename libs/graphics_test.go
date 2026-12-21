@@ -3,6 +3,7 @@ package libs
 import (
 	"bytes"
 	"image/png"
+	"runtime"
 	"testing"
 	"testing/fstest"
 
@@ -12,6 +13,9 @@ import (
 )
 
 func TestGraphicsModulesRegisterWithProcessor(t *testing.T) {
+	if runtime.GOOS == "ios" {
+		t.Skip("Vulkan is unavailable on iOS")
+	}
 	runtime, err := vm.New()
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +109,9 @@ assert(vulkan.memoryProperties.HOST_VISIBLE ~= nil)
 }
 
 func TestSkiaCanvasPixelsForSDL(t *testing.T) {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" || runtime.GOOS == "freebsd" {
+		t.Skip("SkiaSharp is not bundled for this target")
+	}
 	canvas, err := (Skia{}).NewCanvas(2, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +138,9 @@ func TestSkiaCanvasPixelsForSDL(t *testing.T) {
 }
 
 func TestSkiaCanvasCanEncodePNG(t *testing.T) {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" || runtime.GOOS == "freebsd" {
+		t.Skip("SkiaSharp is not bundled for this target")
+	}
 	canvas, err := (Skia{}).NewCanvas(32, 24)
 	if err != nil {
 		t.Fatal(err)

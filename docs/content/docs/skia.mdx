@@ -391,4 +391,4 @@ sdl.quit()
 
 ## Platform support
 
-Skia uses the matching SkiaSharp native library on desktop targets. The current Android runtime does not bundle the Android SkiaSharp library. Canvas, image, and path creation therefore return an unavailable-platform error on Android.
+Skia uses the matching SkiaSharp native library on desktop targets. The current Android, iOS, and FreeBSD runtimes do not bundle a matching SkiaSharp library. Canvas, image, and path creation therefore return an unavailable-platform error on those targets.

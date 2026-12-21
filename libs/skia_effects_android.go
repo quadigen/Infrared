@@ -1,10 +1,10 @@
-//go:build android
+//go:build android || ios || freebsd
 
 package libs
 
 import "errors"
 
-var errSkiaEffectsUnavailable = errors.New("Skia image effects are unavailable on Android because the Skia backend is not bundled")
+var errSkiaEffectsUnavailable = errors.New("Skia image effects are unavailable because the Skia backend is not bundled")
 
 type SkiaImageFilter struct{}
 type SkiaColorFilter struct{}

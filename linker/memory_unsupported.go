@@ -1,4 +1,4 @@
-//go:build !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64)) && !(darwin && (amd64 || arm64)) && !(android && arm64)
+//go:build !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64)) && !(darwin && !ios && (amd64 || arm64)) && !(ios && arm64) && !(freebsd && (amd64 || arm64)) && !(android && arm64)
 
 package linker
 

@@ -21,6 +21,8 @@ func TestParseBuildTarget(t *testing.T) {
 		{name: "macOS alias", input: "macos/arm64", want: buildTarget{OS: "darwin", Arch: "arm64"}},
 		{name: "macOS x86_64", input: "darwin/amd64", want: buildTarget{OS: "darwin", Arch: "amd64"}},
 		{name: "android", input: "android/arm64", want: buildTarget{OS: "android", Arch: "arm64"}},
+		{name: "FreeBSD amd64", input: "freebsd/amd64", want: buildTarget{OS: "freebsd", Arch: "amd64"}},
+		{name: "FreeBSD ARM64", input: "freebsd-arm64", want: buildTarget{OS: "freebsd", Arch: "arm64"}},
 		{name: "unsupported architecture", input: "linux/386", wantErr: true},
 		{name: "malformed", input: "windows", wantErr: true},
 	}
@@ -50,6 +52,7 @@ func TestBuildTargetExecutableName(t *testing.T) {
 		want   string
 	}{
 		{target: buildTarget{OS: "linux", Arch: "amd64"}, input: "game", want: "game"},
+		{target: buildTarget{OS: "freebsd", Arch: "amd64"}, input: "game", want: "game"},
 		{target: buildTarget{OS: "windows", Arch: "amd64"}, input: "game", want: "game.exe"},
 		{target: buildTarget{OS: "windows", Arch: "amd64"}, input: "game.exe", want: "game.exe"},
 	}
@@ -77,6 +80,23 @@ func TestFindTargetSkiaLibraryUsesRuntimeSidecar(t *testing.T) {
 	}
 	if got != libraryPath {
 		t.Fatalf("sidecar library = %q, want %q", got, libraryPath)
+	}
+}
+
+func TestFindTargetSkiaLibraryUnavailableOnFreeBSD(t *testing.T) {
+	directory := t.TempDir()
+	libraryPath := filepath.Join(directory, "libSkiaSharp.so")
+	if err := os.WriteFile(libraryPath, []byte("not a real library"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("INFRARED_SKIASHARP_LIB", libraryPath)
+
+	got, err := findTargetSkiaLibrary("", "", buildTarget{OS: "freebsd", Arch: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("FreeBSD SkiaSharp path = %q, want no bundled library", got)
 	}
 }
 

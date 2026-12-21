@@ -34,6 +34,13 @@ case "$OS" in
             *) echo "Unsupported macOS architecture: $ARCH" >&2; exit 1 ;;
         esac
         ;;
+    FreeBSD)
+        case "$ARCH" in
+            x86_64|amd64) PLATFORM="freebsd-amd64" ;;
+            aarch64|arm64) PLATFORM="freebsd-arm64" ;;
+            *) echo "Unsupported FreeBSD architecture: $ARCH" >&2; exit 1 ;;
+        esac
+        ;;
     *)
         echo "Unsupported operating system: $OS" >&2
         echo "Use install.ps1 on Windows." >&2
@@ -85,8 +92,10 @@ if command -v sha256sum >/dev/null 2>&1; then
     ACTUAL="$(sha256sum "$TMP_DIR/$ASSET" | awk '{print $1}')"
 elif command -v shasum >/dev/null 2>&1; then
     ACTUAL="$(shasum -a 256 "$TMP_DIR/$ASSET" | awk '{print $1}')"
+elif command -v sha256 >/dev/null 2>&1; then
+    ACTUAL="$(sha256 -q "$TMP_DIR/$ASSET")"
 else
-    echo "Infrared installer requires sha256sum or shasum." >&2
+    echo "Infrared installer requires sha256sum, shasum, or sha256." >&2
     exit 1
 fi
 if [ "$EXPECTED" != "$ACTUAL" ]; then

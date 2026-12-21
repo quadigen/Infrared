@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strconv"
@@ -130,10 +131,62 @@ func FFILib(v *vm.VM) map[string]any {
 	return NewFFIModule(v).LuauMembers()
 }
 
+// resolveFFILibraryPath prevents iOS applications from loading downloaded or
+// extracted native code. Only system libraries and binaries inside the signed
+// app's Frameworks directory are eligible on iOS.
+func resolveFFILibraryPath(path string) (string, error) {
+	if runtime.GOOS != "ios" {
+		return path, nil
+	}
+	if path == "" {
+		return "", fmt.Errorf("native library path is empty")
+	}
+	if strings.HasPrefix(path, "/usr/lib/") || strings.HasPrefix(path, "/System/Library/Frameworks/") {
+		return path, nil
+	}
+
+	executable, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("locate iOS app executable: %w", err)
+	}
+	frameworks := filepath.Join(filepath.Dir(executable), "Frameworks")
+	candidate := path
+	if strings.HasPrefix(path, "@rpath/") {
+		candidate = filepath.Join(frameworks, strings.TrimPrefix(path, "@rpath/"))
+	} else if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(frameworks, candidate)
+	}
+
+	frameworks, err = filepath.EvalSymlinks(frameworks)
+	if err != nil {
+		return "", fmt.Errorf("iOS app has no resolvable Frameworks directory: %w", err)
+	}
+	candidate, err = filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve embedded iOS native library %q: %w", path, err)
+	}
+	relative, err := filepath.Rel(frameworks, candidate)
+	if err != nil || relative == "." || relative == ".." ||
+		strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("iOS only permits native libraries embedded in the signed app Frameworks directory")
+	}
+	info, err := os.Stat(candidate)
+	if err != nil {
+		return "", fmt.Errorf("inspect embedded iOS native library: %w", err)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("iOS native library path must identify a framework binary or dynamic library")
+	}
+	return candidate, nil
+}
+
 func (module *FFIModule) LuauMembers() map[string]any {
 	v := module.vm
 	return map[string]any{
 		"loadLib": func(path string, optionList ...map[string]any) (map[string]any, error) {
+			if runtime.GOOS == "ios" {
+				return nil, fmt.Errorf("runtime FFI is unavailable on iOS: header parsing requires Clang and native imports must be prepared outside the app")
+			}
 			logicalPath := path
 			if strings.HasPrefix(path, "@native/") {
 				alias := strings.TrimPrefix(path, "@native/")
@@ -154,6 +207,10 @@ func (module *FFIModule) LuauMembers() map[string]any {
 				return nil, err
 			}
 
+			path, err = resolveFFILibraryPath(path)
+			if err != nil {
+				return nil, err
+			}
 			handle, err := ffi.LoadLibrary(path)
 			if err != nil {
 				return nil, fmt.Errorf("load native library %q: %w", path, err)
@@ -169,7 +226,7 @@ func (module *FFIModule) LuauMembers() map[string]any {
 				structs:    structs,
 				vm:         v,
 			}
-			if os.Getenv("INFRARED_DISABLE_DIRECT_STUBS") != "1" {
+			if runtime.GOOS != "ios" && os.Getenv("INFRARED_DISABLE_DIRECT_STUBS") != "1" {
 				if err := library.compileDirectStubs(declarations); err != nil {
 					library.skipped = append(library.skipped, "direct-call stubs: "+err.Error())
 				}
@@ -322,6 +379,9 @@ func (module *FFIModule) LuauMembers() map[string]any {
 }
 
 func (module *FFIModule) loadLinked(name string, options map[string]any) (map[string]any, error) {
+	if runtime.GOOS == "ios" {
+		return nil, fmt.Errorf("linked native objects are unavailable on iOS: the in-memory native linker is disabled")
+	}
 	if name == "" {
 		return nil, fmt.Errorf("linked library name is required")
 	}
@@ -340,7 +400,7 @@ func (module *FFIModule) loadLinked(name string, options map[string]any) (map[st
 		structs:     structs,
 		vm:          module.vm,
 	}
-	if os.Getenv("INFRARED_DISABLE_DIRECT_STUBS") != "1" {
+	if runtime.GOOS != "ios" && os.Getenv("INFRARED_DISABLE_DIRECT_STUBS") != "1" {
 		if err := library.compileDirectStubs(declarations); err != nil {
 			library.skipped = append(library.skipped, "direct-call stubs: "+err.Error())
 		}

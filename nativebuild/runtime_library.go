@@ -12,7 +12,7 @@ import (
 // beside the staged library. This matters when another imported shared library
 // was linked against the SONAME rather than the linker's unversioned filename.
 func stageRuntimeLibraryFiles(targetOS, sourcePath, outputDir, stagedPath string) ([]string, error) {
-	if targetOS != "linux" {
+	if targetOS != "linux" && targetOS != "freebsd" {
 		return nil, nil
 	}
 

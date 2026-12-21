@@ -1,10 +1,10 @@
-//go:build android
+//go:build android || ios || freebsd
 
 package libs
 
 import "errors"
 
-var errSkiaUnavailable = errors.New("Skia is unavailable on Android: libSkiaSharp is not bundled for this target")
+var errSkiaUnavailable = errors.New("Skia is unavailable on this target: libSkiaSharp is not bundled")
 
 type Skia struct{}
 

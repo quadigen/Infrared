@@ -3,3 +3,7 @@
 /android/local.properties
 /android/**/build/
 /.ci-temp/
+ios/Infrared/Frameworks/libinfrared.a
+ios/Infrared/Frameworks/libinfrared.h
+ios/Infrared/Frameworks/Infrared.xcframework/
+ios/Infrared.xcodeproj/

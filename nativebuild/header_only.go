@@ -173,7 +173,7 @@ func (builder *Builder) buildHeaderOnly(
 		}
 		cmakeLists.WriteString(")\n")
 	}
-	if len(runtimePaths) > 0 && (builder.TargetOS == "linux" || builder.TargetOS == "darwin") {
+	if len(runtimePaths) > 0 && (builder.TargetOS == "linux" || builder.TargetOS == "freebsd" || builder.TargetOS == "darwin") {
 		prefix := "$ORIGIN"
 		if builder.TargetOS == "darwin" {
 			prefix = "@loader_path"

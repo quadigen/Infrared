@@ -259,12 +259,97 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  freebsd:
+    name: Build FreeBSD runtime
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - vm_arch: x86_64
+            goarch: amd64
+          - vm_arch: aarch64
+            goarch: arm64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Build runtime in FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          arch: ${{ matrix.vm_arch }}
+          release: "15"
+          run: |
+            set -eu
+            pkg install -y ca_root_nss cmake ninja git vulkan-headers vulkan-loader
+            export SSL_CERT_FILE=/usr/local/share/certs/ca-root-nss.crt
+            fetch -o /tmp/go1.27.5.tar.gz https://go.dev/dl/go1.27.5.freebsd-${{ matrix.goarch }}.tar.gz
+            tar -C /usr/local -xzf /tmp/go1.27.5.tar.gz
+            export PATH=/usr/local/go/bin:$PATH
+            export GOARCH=${{ matrix.goarch }}
+            export CGO_ENABLED=1
+            export CC=clang
+            export CXX=clang++
+            go mod download
+            go build -trimpath -o infrared .
+            tar -czf infrared-freebsd-${{ matrix.goarch }}.tar.gz infrared
+
+      - name: Upload FreeBSD release archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-freebsd-${{ matrix.goarch }}
+          path: infrared-freebsd-${{ matrix.goarch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  ios:
+    name: Build iOS ARM64 XCFramework
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build iOS runtime and sample app
+        run: ./ios/build.sh
+
+      - name: Package iOS integration bundle
+        run: |
+          zip -qr infrared-ios-arm64.zip \
+            ios/Infrared/Frameworks/Infrared.xcframework \
+            ios/Infrared/ContentView.swift \
+            ios/Infrared/InfraredApp.swift \
+            ios/Infrared/BridgingHeader.h \
+            ios/project.yml \
+            ios/README.md \
+            ios/build.sh \
+            ios/clangwrap-device.sh \
+            ios/clang++wrap-device.sh
+
+      - name: Upload iOS release archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-ios-arm64
+          path: infrared-ios-arm64.zip
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: Publish GitHub release
     needs:
       - desktop
       - android
       - android-apk
+      - freebsd
+      - ios
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -277,7 +362,7 @@ jobs:
 
       - name: Generate SHA-256 checksums
         working-directory: release-assets
-        run: sha256sum infrared-*.tar.gz infrared-*.apk > SHA256SUMS
+        run: sha256sum infrared-*.tar.gz infrared-*.apk infrared-*.zip > SHA256SUMS
 
       - name: Create or update release
         env:

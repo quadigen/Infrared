@@ -72,7 +72,7 @@ func openAudioEngine(assets fs.FS) (*AudioEngine, error) {
 }
 
 func ensureMixerLibrary() error {
-	if runtime.GOOS == "android" || runtime.GOOS == "js" {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" || runtime.GOOS == "js" {
 		return fmt.Errorf("audio: SDL3_mixer is not available on %s in this runtime build", runtime.GOOS)
 	}
 	if err := ensureSDLLibrary(); err != nil {

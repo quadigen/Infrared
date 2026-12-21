@@ -12,7 +12,7 @@ Infrared is a runtime for standalone Luau applications. It gives Luau scripts ac
 
 ## Install
 
-Prebuilt command-line releases are available for Windows, Linux, and macOS. Android has an ARM64 Termux runtime and a debug-signed APK preview. You do not need Go to install a release.
+Prebuilt command-line releases are available for Windows, Linux, macOS, and FreeBSD. Android has an ARM64 Termux runtime and a debug-signed APK preview. iOS is distributed as an ARM64 static library for integration into a Swift app. You do not need Go to install a release.
 
 **Windows PowerShell**
 
@@ -80,7 +80,7 @@ Load libraries through Luau's `require()` function.
 | `@infrared/skia` | Draw shapes, paths, images, gradients, and text. | [Skia](docs/content/docs/skia.mdx) |
 | `@infrared/vulkan` | Discover GPUs, manage buffers, and submit Vulkan commands. | [Vulkan](docs/content/docs/vulkan.mdx) |
 
-Platform requirements and API limitations are documented on each library page. The current SDL3, audio, and Skia backends are unavailable on Android; Vulkan is a low-level subset rather than a complete renderer. The Android APK is an ARM64/API 29+ Luau runner preview. iOS is not currently supported by the vendored FFI backend.
+Platform requirements and API limitations are documented on each library page. SDL3 and audio are unavailable in the Android and iOS previews; on FreeBSD they require the matching system shared libraries. SkiaSharp is not bundled for Android, iOS, or FreeBSD. Vulkan is a low-level subset rather than a complete renderer and is unavailable on iOS. The Android APK is an ARM64/API 29+ Luau runner preview. The iOS app preview runs Luau bytecode without JIT; runtime FFI and linked native objects are disabled because the header parser requires a Clang executable. FreeBSD supports the runtime and FFI on amd64 and ARM64.
 
 ## Native C and C++ libraries
 
@@ -132,9 +132,10 @@ infrared --run-bytecode build/main.luauc
 infrared --bundle src/main.luau dist/MyApp assets
 infrared build --target windows/amd64
 infrared build --target linux/arm64
+infrared build --target freebsd/amd64
 ~~~
 
-`infrared build --target <os>/<arch>` cross-compiles a project for Linux, Windows, macOS, or Android on the current host. Cross-target runtime builds require a matching CGO C/C++ toolchain; set `CC` and `CXX`, and provide `INFRARED_CMAKE_TOOLCHAIN_FILE` for native CMake dependencies when needed. You can pass `--runtime` to use an already-built target runtime.
+`infrared build --target <os>/<arch>` cross-compiles a project for Linux, Windows, macOS, FreeBSD, or Android on the current host. Cross-target runtime builds require a matching CGO C/C++ toolchain and, for FreeBSD, a matching sysroot; set `CC` and `CXX`, and provide `INFRARED_CMAKE_TOOLCHAIN_FILE` for native CMake dependencies when needed. You can pass `--runtime` to use an already-built target runtime.
 
 The CLI can run scripts, compile Luau bytecode, create standalone executables, embed assets, and package precompiled native object files. It also forwards package commands to Ember.
 
