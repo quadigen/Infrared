@@ -12,7 +12,8 @@ targets:
     type: application
     platform: iOS
     sources:
-      - Infrared
+      - path: Infrared/InfraredApp.swift
+      - path: Infrared/ContentView.swift
     dependencies:
       - framework: Infrared/Frameworks/Infrared.xcframework
         embed: false

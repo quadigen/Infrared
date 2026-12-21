@@ -36,6 +36,10 @@ xcodebuild -create-xcframework \
   -headers "$HEADERS" \
   -output "$FRAMEWORKS/Infrared.xcframework"
 
+# The XCFramework now contains the archive and public header. Remove the
+# temporary root copies so XcodeGen cannot treat them as app resources.
+rm -rf "$HEADERS" "$FRAMEWORKS/libinfrared.a" "$FRAMEWORKS/libinfrared.h"
+
 (
   cd "$IOS_DIR"
   xcodegen generate --spec project.yml
