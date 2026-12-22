@@ -1,0 +1,87 @@
+---
+title: Serial
+description: Discover serial ports and communicate with microcontrollers and serial devices.
+---
+
+Use `@infrared/serial` to enumerate serial devices and exchange bytes with them.
+
+## Discover ports
+
+~~~lua
+local serial = require("@infrared/serial")
+
+for _, name in serial.ports() do
+    print("Serial device:", name)
+end
+~~~
+
+`ports()` returns the port names visible to the operating system, such as `COM3` on Windows or `/dev/ttyUSB0` on Linux.
+
+The basic port enumerator is used intentionally. USB VID/PID and manufacturer metadata are not currently exposed because the optional USB-detail enumerator adds a macOS IOKit/CGO requirement.
+
+## Open a device
+
+~~~lua
+local serial = require("@infrared/serial")
+
+local port = serial.open("/dev/ttyUSB0", 115200)
+port:write("ping\n")
+
+local response = port:read(256)
+if response ~= "" then
+    print("Device:", response)
+end
+
+port:close()
+~~~
+
+`open(name, baudRate)` uses 8 data bits, no parity, one stop bit (8-N-1), and a 100 millisecond read timeout.
+
+## Configure communication
+
+~~~lua
+local serial = require("@infrared/serial")
+
+local port = serial.openWithOptions(
+    "/dev/ttyUSB0",
+    57600,
+    7,
+    "even",
+    1,
+    250
+)
+~~~
+
+`openWithOptions(name, baudRate, dataBits, parity, stopBits, readTimeoutMs)` supports:
+
+| Setting | Values |
+| --- | --- |
+| Data bits | `5`, `6`, `7`, `8` |
+| Parity | `"none"`, `"odd"`, `"even"`, `"mark"`, `"space"` |
+| Stop bits | `1`, `1.5`, `2` |
+| Read timeout | Milliseconds; zero uses 100 ms, negative disables the timeout |
+
+A serial read is synchronous. Keep a finite timeout for interactive applications so waiting for a device does not indefinitely block the Luau VM thread.
+
+## Port methods
+
+| Method | Description |
+| --- | --- |
+| `read(maxBytes)` | Reads up to the requested number of bytes and returns a binary-safe string. |
+| `write(data)` | Writes a binary-safe string and returns the number of bytes written. |
+| `setReadTimeout(milliseconds)` | Changes the read timeout. |
+| `drain()` | Waits for pending output to be transmitted. |
+| `resetInputBuffer()` | Discards unread input. |
+| `resetOutputBuffer()` | Discards pending output. |
+| `setDTR(enabled)` | Changes the Data Terminal Ready output bit. |
+| `setRTS(enabled)` | Changes the Request To Send output bit. |
+| `modemStatus()` | Returns a table containing `cts`, `dsr`, `ri`, and `dcd`. |
+| `break(milliseconds)` | Sends a serial break signal for the requested duration. |
+| `isClosed()` | Returns whether the port has been closed. |
+| `close()` | Closes the device. |
+
+Serial data can contain arbitrary bytes, including zero bytes. Luau strings preserve those bytes; use `string.byte` and `string.sub` when parsing binary protocols.
+
+## Platform notes
+
+Serial port availability depends on the host operating system, installed device drivers, device permissions, and the runtime environment. On Linux, the application user may need permission to access the device node. Android devices may expose USB serial hardware only when the app or host environment has the required USB permissions.

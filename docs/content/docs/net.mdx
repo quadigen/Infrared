@@ -3,7 +3,7 @@ title: Networking
 description: Send HTTP requests and connect to WebSocket servers from Luau.
 ---
 
-The `@infrared/net` module provides HTTP requests and WebSocket client connections. The API is synchronous, so a request or read blocks the calling Luau coroutine until the operation completes or times out.
+The `@infrared/net` module provides synchronous and background HTTP requests, JSON decoding, and WebSocket client connections. Synchronous requests and WebSocket reads block the calling Luau coroutine. Use the asynchronous HTTP API when network I/O must not block the main thread.
 
 ## HTTP requests
 
@@ -63,6 +63,41 @@ end
 
 Only `http://` and `https://` URLs are accepted. Requests use a 30-second timeout. Request and response bodies are limited to 16 MiB.
 
+## Background HTTP requests
+
+Use `requestAsync()` or `requestAsyncWithHeaders()` when a request must not block the current Luau thread. These functions start a Go background request and return an identifier immediately. Poll that identifier with `pollAsync()` from the main loop:
+
+~~~lua
+local net = require("@infrared/net")
+
+local requestID = net.requestAsyncWithHeaders(
+    "GET",
+    "https://example.com/api",
+    "",
+    { ["Accept"] = "application/json" }
+)
+
+local result
+repeat
+    result = net.pollAsync(requestID)
+    if not result.done then
+        task.wait(0.016)
+    end
+until result.done
+
+if result.error ~= "" then
+    warn(result.error)
+elseif result.ok then
+    print(result.statusCode, result.body)
+end
+~~~
+
+The returned identifier is consumed when `pollAsync()` first returns a completed result. Do not poll it again afterwards. A result contains `done`, `statusCode`, `status`, `ok`, `body`, `headers`, and `error`. Non-2xx HTTP responses still complete normally; inspect `ok` and `statusCode`.
+
+Network work runs on a background goroutine. Only poll the result and update UI state on the Luau thread; do not access SDL, Skia, or other Luau VM objects from native worker goroutines. Background requests use the same 30-second timeout and 16 MiB body limit as synchronous requests.
+
+Use `net.decodeJSON(body)` to decode a JSON response into Luau tables, arrays, and primitive values.
+
 ## WebSocket connections
 
 Use `connect()` for a server that does not need extra handshake headers, or `connectWithHeaders()` when the server requires authentication or other headers.
@@ -111,6 +146,6 @@ Only `ws://` and `wss://` URLs are accepted. Reads, writes, and pings are synchr
 
 ## Schedule network work
 
-Because requests are synchronous, a slow request pauses the current Luau task until it completes or times out. Use `task.spawn()` to keep the rest of your cooperative task flow organized, but remember that this does not make the HTTP or WebSocket operation run in parallel.
+Synchronous requests pause the calling Luau task until the request completes or times out. `task.spawn()` organizes cooperative tasks, but it does not make a synchronous HTTP or WebSocket operation run in parallel. For non-blocking HTTP I/O, use `requestAsync()` or `requestAsyncWithHeaders()` and poll the request ID with `pollAsync()`.
 
 See the [Task Scheduler guide](/docs/task) for coroutine scheduling.

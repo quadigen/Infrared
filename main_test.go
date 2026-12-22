@@ -171,3 +171,39 @@ func TestDefaultExecutablePath(t *testing.T) {
 		t.Fatalf("default executable path = %q, want %q", output, want)
 	}
 }
+
+func TestTerminalBuiltInReceivesApplicationArguments(t *testing.T) {
+	runtime, err := vm.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+
+	args := []string{"--name", "Infrared", "--fullscreen=true", "level-one"}
+	if err := InstallRequireWithNativeArtifactsAndArgs(runtime, fstest.MapFS{}, nil, nil, nil, nil, args); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runtime.Do(`
+local terminal = require("@infrared/terminal")
+local name, hasName = terminal.getFlag("name")
+
+assert(hasName and name == "Infrared")
+assert(terminal.hasFlag("fullscreen"))
+assert(terminal.flags().fullscreen == "true")
+assert(terminal.positionalArgs()[1] == "level-one")
+
+local crypto = require("@infrared/crypto")
+assert(crypto.sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+local process = require("@infrared/process")
+assert(type(process.start) == "function")
+assert(type(process.startWithOptions) == "function")
+
+local serial = require("@infrared/serial")
+assert(type(serial.ports) == "function")
+assert(type(serial.openWithOptions) == "function")
+`); err != nil {
+		t.Fatal(err)
+	}
+}

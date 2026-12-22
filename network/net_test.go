@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -49,6 +50,74 @@ func TestRequestReturnsStatusBodyAndHeaders(t *testing.T) {
 	}
 	if !strings.Contains(response.Headers["Content-Type"], "text/plain") {
 		t.Fatalf("content-type header missing: %#v", response.Headers)
+	}
+}
+
+func TestRequestAsyncReturnsCompletedResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Async-Test"); got != "yes" {
+			t.Errorf("request header = %q, want yes", got)
+		}
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer server.Close()
+
+	client := NewClient()
+	defer client.Close()
+
+	id, err := client.RequestAsyncWithHeaders(http.MethodGet, server.URL, "", map[string]string{
+		"X-Async-Test": "yes",
+	})
+	if err != nil {
+		t.Fatalf("start async request: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		result, pollErr := client.PollAsync(id)
+		if pollErr != nil {
+			t.Fatalf("poll async request: %v", pollErr)
+		}
+		if result.Done {
+			if !result.OK || result.StatusCode != http.StatusOK {
+				t.Fatalf("unexpected async response: %#v", result)
+			}
+			if result.Body != `{"ok":true}` {
+				t.Fatalf("body = %q", result.Body)
+			}
+			if _, pollErr := client.PollAsync(id); pollErr == nil {
+				t.Fatal("expected completed result to be consumed")
+			}
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatal("async request did not finish before deadline")
+}
+
+func TestRequestAsyncRejectsInvalidRequest(t *testing.T) {
+	client := NewClient()
+	if _, err := client.RequestAsync("GET", "file:///etc/passwd", ""); err == nil {
+		t.Fatal("expected invalid URL error")
+	}
+}
+
+func TestDecodeJSONReturnsNestedValues(t *testing.T) {
+	value, err := NewClient().DecodeJSON(`{"items":[{"name":"Infrared","enabled":true}],"count":2}`)
+	if err != nil {
+		t.Fatalf("decode JSON: %v", err)
+	}
+	object, ok := value.(map[string]any)
+	if !ok {
+		t.Fatalf("decoded value has type %T", value)
+	}
+	items, ok := object["items"].([]any)
+	if !ok || len(items) != 1 {
+		t.Fatalf("items = %#v", object["items"])
+	}
+	item, ok := items[0].(map[string]any)
+	if !ok || item["name"] != "Infrared" || item["enabled"] != true {
+		t.Fatalf("decoded item = %#v", items[0])
 	}
 }
 

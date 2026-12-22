@@ -2,11 +2,13 @@ package network
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +24,28 @@ const (
 
 type Client struct {
 	httpClient *http.Client
+
+	asyncMu       sync.Mutex
+	asyncRequests map[string]*asyncRequest
+	nextAsyncID   atomic.Uint64
+}
+
+type asyncRequest struct {
+	mu       sync.RWMutex
+	done     bool
+	response *Response
+	err      error
+}
+
+// AsyncResponse is the pollable result of an asynchronous HTTP request.
+type AsyncResponse struct {
+	Done       bool              `luau:"done"`
+	StatusCode int               `luau:"statusCode"`
+	Status     string            `luau:"status"`
+	OK         bool              `luau:"ok"`
+	Body       string            `luau:"body"`
+	Headers    map[string]string `luau:"headers"`
+	Error      string            `luau:"error"`
 }
 
 type Response struct {
@@ -34,7 +58,8 @@ type Response struct {
 
 func NewClient() *Client {
 	return &Client{
-		httpClient: &http.Client{Timeout: defaultRequestTimeout},
+		httpClient:    &http.Client{Timeout: defaultRequestTimeout},
+		asyncRequests: make(map[string]*asyncRequest),
 	}
 }
 
@@ -54,8 +79,108 @@ func (client *Client) Delete(rawURL string) (*Response, error) {
 	return client.Request(http.MethodDelete, rawURL, "")
 }
 
+// DecodeJSON parses a JSON document into Luau-compatible maps, arrays, and
+// primitive values. It is intentionally available on the networking module so
+// HTTP clients can inspect JSON responses without adding a separate dependency.
+func (client *Client) DecodeJSON(raw string) (any, error) {
+	var value any
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	if err := decoder.Decode(&value); err != nil {
+		return nil, fmt.Errorf("net: decode JSON: %w", err)
+	}
+	return value, nil
+}
+
 func (client *Client) Request(method, rawURL, body string) (*Response, error) {
 	return client.RequestWithHeaders(method, rawURL, body, nil)
+}
+
+// RequestAsync starts an HTTP request on a background goroutine and returns
+// an identifier that can be passed to PollAsync. It never blocks the caller
+// while waiting for DNS, TLS, network I/O, or response-body reads.
+func (client *Client) RequestAsync(method, rawURL, body string) (string, error) {
+	return client.RequestAsyncWithHeaders(method, rawURL, body, nil)
+}
+
+// RequestAsyncWithHeaders is the asynchronous counterpart to
+// RequestWithHeaders. The returned request identifier remains valid until its
+// completed result is consumed with PollAsync.
+func (client *Client) RequestAsyncWithHeaders(method, rawURL, body string, headers map[string]string) (string, error) {
+	if client == nil || client.httpClient == nil {
+		return "", fmt.Errorf("net: client is not initialized")
+	}
+	if strings.TrimSpace(method) == "" {
+		return "", fmt.Errorf("net: HTTP method cannot be empty")
+	}
+	if err := validateHTTPURL(rawURL); err != nil {
+		return "", err
+	}
+	if len(body) > maxResponseBytes {
+		return "", fmt.Errorf("net: request body exceeds %d bytes", maxResponseBytes)
+	}
+
+	id := fmt.Sprintf("request-%d", client.nextAsyncID.Add(1))
+	job := &asyncRequest{}
+	client.asyncMu.Lock()
+	if client.asyncRequests == nil {
+		client.asyncRequests = make(map[string]*asyncRequest)
+	}
+	client.asyncRequests[id] = job
+	client.asyncMu.Unlock()
+
+	copiedHeaders := make(map[string]string, len(headers))
+	for name, value := range headers {
+		copiedHeaders[name] = value
+	}
+
+	go func() {
+		response, err := client.RequestWithHeaders(method, rawURL, body, copiedHeaders)
+		job.mu.Lock()
+		job.response = response
+		job.err = err
+		job.done = true
+		job.mu.Unlock()
+	}()
+
+	return id, nil
+}
+
+// PollAsync returns immediately. done is false while the request is in flight.
+// Once done is true, the result is consumed and the identifier is released.
+func (client *Client) PollAsync(id string) (*AsyncResponse, error) {
+	if client == nil {
+		return nil, fmt.Errorf("net: client is not initialized")
+	}
+
+	client.asyncMu.Lock()
+	job := client.asyncRequests[id]
+	client.asyncMu.Unlock()
+	if job == nil {
+		return nil, fmt.Errorf("net: unknown or already consumed async request %q", id)
+	}
+
+	job.mu.RLock()
+	result := &AsyncResponse{Done: job.done}
+	if !job.done {
+		job.mu.RUnlock()
+		return result, nil
+	}
+	if job.err != nil {
+		result.Error = job.err.Error()
+	}
+	if job.response != nil {
+		result.StatusCode = job.response.StatusCode
+		result.Status = job.response.Status
+		result.OK = job.response.OK
+		result.Body = job.response.Body
+		result.Headers = job.response.Headers
+	}
+	job.mu.RUnlock()
+
+	client.asyncMu.Lock()
+	delete(client.asyncRequests, id)
+	client.asyncMu.Unlock()
+	return result, nil
 }
 
 func (client *Client) RequestWithHeaders(method, rawURL, body string, headers map[string]string) (*Response, error) {

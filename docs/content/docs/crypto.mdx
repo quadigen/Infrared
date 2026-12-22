@@ -1,0 +1,91 @@
+---
+title: Cryptography
+description: Hash data, generate secure random bytes, encrypt with AES-GCM, and sign with Ed25519.
+---
+
+Use `@infrared/crypto` for common cryptographic operations. The module uses Go's standard cryptography packages and does not require a native library.
+
+## Hashes and message authentication
+
+~~~lua
+local crypto = require("@infrared/crypto")
+
+local digest = crypto.sha256("message")
+local largeDigest = crypto.sha512("message")
+
+local tag = crypto.hmacSHA256("message", "secret key")
+print(digest, largeDigest, tag)
+~~~
+
+| Function | Description |
+| --- | --- |
+| `sha256(data)` | Returns a SHA-256 digest encoded as lowercase hexadecimal. |
+| `sha512(data)` | Returns a SHA-512 digest encoded as lowercase hexadecimal. |
+| `hmacSHA256(data, key)` | Returns an HMAC-SHA-256 tag encoded as lowercase hexadecimal. |
+| `constantTimeCompare(first, second)` | Compares byte strings using a constant-time comparison function. |
+
+Hashes are useful for integrity checks and identifiers. A plain SHA-256 or SHA-512 hash is not a password-storage algorithm. Do not store passwords as ordinary fast hashes.
+
+## Secure randomness
+
+~~~lua
+local crypto = require("@infrared/crypto")
+
+local rawKey = crypto.randomBytes(32)
+local displayToken = crypto.randomHex(24)
+
+print("Random token:", displayToken)
+~~~
+
+| Function | Description |
+| --- | --- |
+| `randomBytes(length)` | Returns cryptographically secure random bytes as a binary-safe Luau string. |
+| `randomHex(byteLength)` | Returns cryptographically secure random bytes encoded as hexadecimal. |
+
+Requests must be between 1 byte and 1 MiB. Use `randomBytes(32)` to create a 256-bit AES key. Treat generated keys and tokens as secrets.
+
+## AES-GCM encryption
+
+~~~lua
+local crypto = require("@infrared/crypto")
+
+local key = crypto.randomBytes(32)
+local encrypted = crypto.aesGCMEncrypt("private data", key)
+local decrypted = crypto.aesGCMDecrypt(encrypted, key)
+
+assert(decrypted == "private data")
+~~~
+
+| Function | Description |
+| --- | --- |
+| `aesGCMEncrypt(plaintext, key)` | Encrypts using AES-GCM and returns Base64 containing the random nonce followed by authenticated ciphertext. |
+| `aesGCMDecrypt(payload, key)` | Verifies and decrypts a payload returned by `aesGCMEncrypt`. |
+
+The key must contain exactly 16, 24, or 32 bytes. AES-GCM authenticates the ciphertext; changing the key, nonce, or encrypted data causes decryption to fail. The nonce is generated securely for every encryption operation and is included in the returned payload. Keep the key secret and store it separately from the ciphertext.
+
+## Ed25519 signatures
+
+~~~lua
+local crypto = require("@infrared/crypto")
+
+local keys = crypto.generateEd25519KeyPair()
+local signature = crypto.signEd25519("release metadata", keys.privateKey)
+
+assert(crypto.verifyEd25519(
+    "release metadata",
+    signature,
+    keys.publicKey
+))
+~~~
+
+| Function | Description |
+| --- | --- |
+| `generateEd25519KeyPair()` | Returns a table containing hexadecimal `publicKey` and `privateKey` strings. |
+| `signEd25519(message, privateKey)` | Signs a message with a hexadecimal Ed25519 private key and returns a hexadecimal signature. |
+| `verifyEd25519(message, signature, publicKey)` | Verifies a hexadecimal signature and returns a boolean. |
+
+Keep private keys confidential. Public keys can be shared with clients that need to verify signatures. A valid signature authenticates the signed bytes; it does not encrypt them.
+
+## Security guidance
+
+Use modern primitives for their intended purposes. Prefer AES-GCM for authenticated encryption and Ed25519 for digital signatures. Do not invent your own encryption schemes, reuse AES-GCM nonces with the same key, or use SHA-256 as a password hash. This module currently does not provide password hashing or a password-based key derivation function.

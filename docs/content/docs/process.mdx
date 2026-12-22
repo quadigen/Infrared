@@ -1,0 +1,94 @@
+---
+title: Processes
+description: Start external programs, exchange standard input, capture output, and inspect process exit status.
+---
+
+Use `@infrared/process` to start and manage child programs.
+
+## Start a program
+
+~~~lua
+local process = require("@infrared/process")
+
+-- Arguments are passed directly to the executable.
+-- No shell is started and shell metacharacters are not interpreted.
+local child = process.start("my-tool", "--version")
+
+print("PID:", child:pid())
+print("Running:", child:running())
+
+local exitCode = child:wait()
+print("Exit code:", exitCode)
+print("stdout:", child:readStdout())
+print("stderr:", child:readStderr())
+~~~
+
+`start(command, ...args)` starts a program directly. Pass the executable and each argument separately. It does not invoke a shell, expand wildcards, or interpret pipes and redirection. Start a shell explicitly only when shell syntax is required.
+
+## Configure the child process
+
+~~~lua
+local process = require("@infrared/process")
+
+local child = process.startWithOptions(
+    "my-tool",
+    {"--input", "assets"},
+    "project",
+    {
+        APP_MODE = "development",
+        LOG_LEVEL = "debug",
+    }
+)
+
+local code = child:wait()
+print("Finished with", code)
+~~~
+
+`startWithOptions(command, args, workingDirectory, environment)` accepts an argument array, an optional working directory, and environment-variable overrides. The child inherits the parent environment; supplied values replace matching variables and add new ones.
+
+## Process methods
+
+| Method | Description |
+| --- | --- |
+| `pid()` | Returns the operating-system process identifier. |
+| `running()` | Returns whether the child is still running. |
+| `exitCode()` | Returns the exit code and a boolean indicating whether the process has finished. |
+| `wait()` | Waits for completion and returns the exit code. |
+| `kill()` | Terminates the child process if it is still running. |
+| `writeStdin(text)` | Writes text or binary data to the child's standard input. |
+| `closeStdin()` | Closes the input pipe so the child receives end-of-file. |
+| `readStdout()` | Returns and clears captured standard output. |
+| `readStderr()` | Returns and clears captured standard error. |
+| `close()` | Closes stdin, kills a running child, and waits for it to exit. |
+
+A non-zero exit status is returned by `wait()`; it is not treated as a Lua runtime error. A process that cannot be started, however, returns an error. `wait()` blocks the calling Luau thread. In a graphical or task-driven application, poll `running()` and yield with `task.wait()` between checks instead of blocking the VM.
+
+## Exchange input and output
+
+~~~lua
+local process = require("@infrared/process")
+
+local child = process.start("my-filter")
+
+child:writeStdin("first line\n")
+child:writeStdin("second line\n")
+child:closeStdin()
+
+local exitCode = child:wait()
+local output = child:readStdout()
+local errors = child:readStderr()
+
+print("exit:", exitCode)
+print(output)
+if errors ~= "" then
+    warn(errors)
+end
+~~~
+
+Output is collected asynchronously while the process runs. Each stream retains at most the newest 1 MiB. Calling `readStdout()` or `readStderr()` drains the corresponding buffer. If the child produces more data than the limit before it is read, older output is discarded.
+
+## Lifecycle and security
+
+Always call `wait()` or `close()` when you are finished with a child process. A process is not automatically terminated merely because its Luau reference is no longer used. `kill()` terminates the direct child; it does not promise to terminate every descendant process.
+
+Commands run with the permissions of the Infrared application. Do not pass untrusted input as executable names or arguments to privileged programs. Avoid constructing shell command strings from user input.

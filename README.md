@@ -71,6 +71,10 @@ Load libraries through Luau's `require()` function.
 | --- | --- | --- |
 | `@infrared/ffi` | Load native libraries and call their C functions. | [FFI](docs/content/docs/ffi.mdx) |
 | `@infrared/fs` | Read and write files, manage directories, and watch for changes. | [File system](docs/content/docs/fs.mdx) |
+| `@infrared/terminal` | Read CLI arguments and flags, manage environment and working directory, and control terminal input and output. | [Terminal](docs/content/docs/terminal.mdx) |
+| `@infrared/process` | Start and manage child processes, pass input, and capture output. | [Processes](docs/content/docs/process.mdx) |
+| `@infrared/serial` | Discover serial ports, configure connections, and exchange device data. | [Serial](docs/content/docs/serial.mdx) |
+| `@infrared/crypto` | Hash data, generate secure randomness, encrypt with AES-GCM, and sign with Ed25519. | [Cryptography](docs/content/docs/crypto.mdx) |
 | `@infrared/net` | Make HTTP requests and connect to WebSocket servers. | [Networking](docs/content/docs/net.mdx) |
 | `@infrared/audio` | Load and play sounds through SDL3_mixer. | [Audio](docs/content/docs/audio.mdx) |
 | `@infrared/embed` | Read files packaged with an application. | [Embedded files](docs/content/docs/embed.mdx) |

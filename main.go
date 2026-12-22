@@ -49,6 +49,10 @@ func InstallRequireWithNativeLibraries(v *vm.VM, modules fs.FS, assets fs.FS, na
 }
 
 func InstallRequireWithNativeArtifacts(v *vm.VM, modules fs.FS, assets fs.FS, nativeImage *linker.Image, nativeLibraries map[string]string, artifacts map[string]nativebuild.Artifact) error {
+	return InstallRequireWithNativeArtifactsAndArgs(v, modules, assets, nativeImage, nativeLibraries, artifacts, os.Args[1:])
+}
+
+func InstallRequireWithNativeArtifactsAndArgs(v *vm.VM, modules fs.FS, assets fs.FS, nativeImage *linker.Image, nativeLibraries map[string]string, artifacts map[string]nativebuild.Artifact, args []string) error {
 	if modules == nil {
 		modules = os.DirFS(".")
 	}
@@ -57,6 +61,12 @@ func InstallRequireWithNativeArtifacts(v *vm.VM, modules fs.FS, assets fs.FS, na
 	registry := processor.NewRegistry()
 
 	if err := processor.RegisterUserdata[*libs.FileWatcher](registry, v, "FileWatcher"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.Process](registry, v, "Process"); err != nil {
+		return err
+	}
+	if err := processor.RegisterUserdata[*libs.SerialPort](registry, v, "SerialPort"); err != nil {
 		return err
 	}
 	if err := processor.RegisterUserdata[*libs.SDLWindow](registry, v, "SDLWindow"); err != nil {
@@ -118,6 +128,18 @@ func InstallRequireWithNativeArtifacts(v *vm.VM, modules fs.FS, assets fs.FS, na
 		return err
 	}
 	if err := registry.Register("@infrared/fs", &libs.FileSystem{}); err != nil {
+		return err
+	}
+	if err := registry.Register("@infrared/terminal", libs.NewTerminal(args)); err != nil {
+		return err
+	}
+	if err := registry.Register("@infrared/process", libs.NewProcessLibrary()); err != nil {
+		return err
+	}
+	if err := registry.Register("@infrared/serial", libs.NewSerialLibrary()); err != nil {
+		return err
+	}
+	if err := registry.Register("@infrared/crypto", libs.NewCryptoLibrary()); err != nil {
 		return err
 	}
 	if err := registry.Register("@infrared/net", network.NewClient()); err != nil {
@@ -269,7 +291,7 @@ func runBundledExecutable(executable *bundle.Executable, args []string) error {
 	if err := v.Set("arg", args); err != nil {
 		return err
 	}
-	if err := InstallRequireWithNativeLibraries(v, moduleFS, libs.HidePath(executable.Assets, bundledModulesDirectory), nativeImage, nativeLibraries); err != nil {
+	if err := InstallRequireWithNativeArtifactsAndArgs(v, moduleFS, libs.HidePath(executable.Assets, bundledModulesDirectory), nativeImage, nativeLibraries, nil, args); err != nil {
 		return err
 	}
 
@@ -720,7 +742,7 @@ func main() {
 	for alias, artifact := range prepared.Artifacts {
 		nativeLibraries[alias] = artifact.LibraryPath
 	}
-	if err := InstallRequireWithNativeArtifacts(v, moduleFS, nil, nil, nativeLibraries, prepared.Artifacts); err != nil {
+	if err := InstallRequireWithNativeArtifactsAndArgs(v, moduleFS, nil, nil, nativeLibraries, prepared.Artifacts, os.Args[3:]); err != nil {
 		panic(err)
 	}
 	v.Sandbox()

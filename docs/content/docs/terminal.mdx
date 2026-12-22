@@ -1,0 +1,171 @@
+---
+title: Terminal
+description: Read command-line arguments and flags, manage process environment, and control terminal input and output.
+---
+
+Use `@infrared/terminal` to interact with the process that is running your Luau application.
+
+~~~lua
+local terminal = require("@infrared/terminal")
+
+terminal.writeLine("Hello from Infrared")
+print("Executable:", terminal.executableName())
+print("Working directory:", terminal.cwd())
+~~~
+
+## Command-line arguments
+
+~~~lua
+local terminal = require("@infrared/terminal")
+
+for index, argument in terminal.args() do
+    print(index, argument)
+end
+
+for index, argument in terminal.positionalArgs() do
+    print("Argument:", argument)
+end
+~~~
+
+| Function | Description |
+| --- | --- |
+| `args()` | Returns every application argument, excluding the executable path. |
+| `rawArgs()` | Alias for `args()`. It does not parse or modify the arguments. |
+| `positionalArgs()` | Returns arguments that were not parsed as flags or flag values. |
+
+Arguments are read from the application process. For a bundled executable, these are the arguments supplied after the executable name.
+
+## Flags
+
+Flags accept one or two leading dashes. Values can be supplied after a space or with `=`. A flag with no value is represented by the string `"true"`.
+
+~~~lua
+-- Example invocation:
+-- my-app --name Infrared --width=1280 --fullscreen=true assets/
+
+local terminal = require("@infrared/terminal")
+
+local name, hasName = terminal.getFlag("name")
+local width, hasWidth = terminal.getFlag("--width")
+
+if hasName then
+    print("Hello,", name)
+end
+
+if terminal.hasFlag("fullscreen") then
+    print("Fullscreen mode enabled")
+end
+
+print("All flags:", terminal.flags())
+~~~
+
+| Function | Description |
+| --- | --- |
+| `flags()` | Returns a table mapping flag names to string values. |
+| `hasFlag(name)` | Returns whether the flag was supplied. |
+| `getFlag(name)` | Returns the flag value and a boolean indicating whether it was supplied. |
+
+Flag names are returned without their leading dashes. Repeated flags use the last value. A standalone `--` ends flag parsing; all following values are positional arguments. Negative numeric values such as `--offset -10` are treated as flag values. Because the parser does not have a flag schema, a flag without `=` consumes the next non-flag argument as its value. Write boolean flags as `--fullscreen=true` when positional arguments follow them.
+
+## Executable and process information
+
+| Function | Description |
+| --- | --- |
+| `executable()` | Returns the absolute path of the running executable. |
+| `executableName()` | Returns the executable filename. |
+| `cwd()` | Returns the current working directory. |
+| `chdir(path)` | Changes the process working directory. |
+
+Changing the working directory affects every relative file operation in the process, including calls made through `@infrared/fs`.
+
+## Environment variables
+
+~~~lua
+local terminal = require("@infrared/terminal")
+
+terminal.setEnv("APP_MODE", "development")
+
+local mode, exists = terminal.getEnv("APP_MODE")
+assert(exists and mode == "development")
+
+terminal.unsetEnv("APP_MODE")
+~~~
+
+| Function | Description |
+| --- | --- |
+| `env()` | Returns a snapshot of all environment variables as a table. |
+| `getEnv(name)` | Returns the value and whether the variable exists. |
+| `setEnv(name, value)` | Sets a process environment variable. |
+| `unsetEnv(name)` | Removes a process environment variable. |
+
+Environment changes affect the current process and any child processes started later. They do not modify the parent shell's environment.
+
+## Input and output
+
+~~~lua
+local terminal = require("@infrared/terminal")
+
+terminal.write("Your name: ")
+local name = terminal.readLine("")
+terminal.writeLine("Hello, " .. name)
+
+terminal.writeErrorLine("This message goes to stderr")
+~~~
+
+| Function | Description |
+| --- | --- |
+| `write(text)` | Writes to standard output without a newline. |
+| `writeLine(text)` | Writes to standard output followed by a newline. |
+| `writeError(text)` | Writes to standard error without a newline. |
+| `writeErrorLine(text)` | Writes to standard error followed by a newline. |
+| `readLine(prompt)` | Writes a prompt, then reads one line from standard input. Pass an empty string for no prompt. |
+| `readPassword(prompt)` | Reads input without echoing it. Requires an interactive terminal on standard input. |
+
+## Terminal capabilities
+
+~~~lua
+local terminal = require("@infrared/terminal")
+
+print("Interactive output:", terminal.isTerminal())
+print("Interactive input:", terminal.isInputTerminal())
+print("ANSI colors:", terminal.supportsColor())
+
+if terminal.isTerminal() then
+    local size = terminal.getSize()
+    print(size.width .. " columns by " .. size.height .. " rows")
+    terminal.setTitle("My Infrared App")
+end
+~~~
+
+| Function | Description |
+| --- | --- |
+| `isTerminal()` | Returns whether standard output is connected to a terminal. |
+| `isInputTerminal()` | Returns whether standard input is connected to a terminal. |
+| `supportsColor()` | Checks whether color output is enabled. Respects `NO_COLOR` and `TERM=dumb`. |
+| `getSize()` | Returns a table with `width` and `height`. Requires interactive standard output. |
+| `setTitle(title)` | Sets the terminal window title where supported. |
+
+## ANSI controls
+
+~~~lua
+local terminal = require("@infrared/terminal")
+
+terminal.clear()
+terminal.moveCursor(2, 1)
+terminal.writeLine(terminal.color("Ready", "green"))
+terminal.hideCursor()
+
+-- Restore the cursor before exiting or returning control to the user.
+terminal.showCursor()
+~~~
+
+| Function | Description |
+| --- | --- |
+| `clear()` | Clears the visible terminal and moves the cursor to the top-left corner. |
+| `moveCursor(row, column)` | Moves the cursor to a one-based row and column. |
+| `hideCursor()` / `showCursor()` | Hides or shows the cursor. |
+| `color(text, color)` | Wraps text in a named ANSI color when color output is enabled. |
+
+Supported color names are `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`, and the corresponding `brightRed`, `brightGreen`, `brightYellow`, `brightBlue`, `brightMagenta`, `brightCyan`, and `brightWhite` variants.
+
+Terminal control operations such as clearing the screen, moving the cursor, and setting the title return an error when standard output is not an interactive terminal. Check `isTerminal()` before using them. ANSI color output is disabled for non-terminal output and when `NO_COLOR` is set.
